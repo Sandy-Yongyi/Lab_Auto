@@ -27,6 +27,8 @@ class MotionXNSidePlanning:
 
     def reset_side_motion_state(self, sn=None):
         WorkpieceMotionHelper.reset_state(self._work_states, sn)
+        state_prefix = None if sn is None else f"sn{int(sn)}:"
+        self.recip_manager.reset_states(state_prefix)
 
     def auto_xn_side_machine_move(self, machine_cfg, runtime_cfg, plc_data, frame_queue):
         """

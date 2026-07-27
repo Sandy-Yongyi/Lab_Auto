@@ -92,10 +92,14 @@ class MotionCompleteWorkpiecePlanning:
             # 因此 sn 0-5 依次对应 bit1-bit6
             device_bit = sn + 1
             device_operate_enabled = (effective_operate & (1 << device_bit)) != 0
+            machine_type = machine_cfg.get("type", "")
 
             # 检查设备是否从开启变为关闭（用于对刚才关闭的设备进行回原点处理）
             last_device_operate = (proc.last_operate_state & (1 << device_bit)) != 0
             device_just_closed = last_device_operate and not device_operate_enabled
+            if device_just_closed:
+                self._reset_device_motion_state(machine_type, sn)
+                logger.info(f"SN[{sn}] device closed, reset complete-workpiece motion state")
             should_return_safe = self._should_return_safe_before_idle(
                 device_operate_enabled=device_operate_enabled,
                 device_just_closed=device_just_closed,
@@ -131,7 +135,6 @@ class MotionCompleteWorkpiecePlanning:
                 proc.device_returning_to_origin[sn] = False
                 proc.device_origin_complete[sn] = False
 
-                machine_type = machine_cfg.get("type", "")
                 device_stop_chain = False
                 if machine_type == "out_fx":
                     axis_cmds, done, device_stop_chain = self.out_fx_planner.auto_out_fx_complete_move(
@@ -202,3 +205,10 @@ class MotionCompleteWorkpiecePlanning:
         if clean_mode_just_closed:
             return True
         return False
+
+    def _reset_device_motion_state(self, machine_type, sn):
+        """设备关闭时清理当前工件的主状态与往复子状态，避免重新开启后续喷旧工件。"""
+        if machine_type == "out_fx":
+            self.out_fx_planner.reset_motion_state(sn)
+        elif machine_type == "xn_side":
+            self.xn_side_planner.reset_side_motion_state(sn)
