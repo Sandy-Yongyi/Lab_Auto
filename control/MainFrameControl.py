@@ -145,7 +145,7 @@ class MainFrameController(MainFrame):
             print("系统已在运行中")
             return
 
-        print("now start main.exe version is 2026/7/3 PM")
+        print("now start main.exe version is 2026/7/27 PM")
         print("启动系统...")
         self.running = True
         self.on_program_started()

@@ -13,7 +13,7 @@
 spray_pos_tolerance = 30
 
 # X 轴提前定位的安全距离，按帧和完整工件模式共用，单位 mm
-x_pre_distance = 50
+x_pre_distance = 100
 
 # 侧面二维往复计次轴："x" 或 "y"；选择 y 时，y_min -> y_max -> y_min 计一次往复
 side_2d_cycle_axis = "x"
