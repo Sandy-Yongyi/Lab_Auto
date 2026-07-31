@@ -1,11 +1,10 @@
-import tomllib
+from model.utils.TomlLoader import TomlLoader
 
 
 def is_password_required(mode_config_path: str) -> bool:
     """读取 ModeConfig.toml 的 require_password，读取失败时默认需要密码。"""
     try:
-        with open(mode_config_path, "rb") as f:
-            config = tomllib.load(f)
+        config = TomlLoader.load(mode_config_path)
     except Exception:
         return True
 
