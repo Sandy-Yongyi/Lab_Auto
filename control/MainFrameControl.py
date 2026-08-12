@@ -56,6 +56,13 @@ class MainFrameController(MainFrame):
 
         self.toml_path = os.getcwd() + "\\model\\tomls"
         self.mode_config_path = f"{self.toml_path}\\ModeConfig.toml"
+        self.read_data_config = TomlLoader.load(f"{self.toml_path}\\ReadDataConfig.toml")
+        self.process_heartbeat_interval_s = float(self.read_data_config.get("process_heartbeat_interval_s", 1))
+        self.process_unresponsive_timeout_s = float(self.read_data_config.get("process_unresponsive_timeout_s", 60))
+        if self.process_heartbeat_interval_s <= 0 or self.process_unresponsive_timeout_s <= 0:
+            raise ValueError("子进程心跳配置必须为正数")
+        self.process_heartbeats = {}
+        self._process_fault_handled = False
         self.sys_config = TomlLoader.load(f"{self.toml_path}\\SystemConfig.toml")
         self.spray_config = TomlLoader.load(f"{self.toml_path}\\SprayConfig.toml")
         self.mode_config = TomlLoader.load(self.mode_config_path)
@@ -140,6 +147,14 @@ class MainFrameController(MainFrame):
         dlg.ShowModal()
         dlg.Destroy()
 
+    @staticmethod
+    def _new_process_heartbeat():
+        return multiprocessing.Value('d', time.monotonic())
+
+    def _register_process(self, process, heartbeat):
+        self.processes.append(process)
+        self.process_heartbeats[process] = heartbeat
+
     def on_start(self, event):
         if self.running:
             print("系统已在运行中")
@@ -148,6 +163,8 @@ class MainFrameController(MainFrame):
         print("now start main.exe version is 2026/7/27 PM")
         print("启动系统...")
         self.running = True
+        self._process_fault_handled = False
+        self.process_heartbeats = {}
         self.on_program_started()
         # 清理日志
         manage_log_files(log_directory)
@@ -175,46 +192,55 @@ class MainFrameController(MainFrame):
             machine_data_queue = None
 
             # 启动调试数据导入进程：直接按 frame_by_frame 方式向 PLC 通讯进程提供帧数据
+            process_worker_heartbeat = self._new_process_heartbeat()
             process_worker = DataProcessWorker(raw_data_queue,
                                                pulse_queue,
                                                viz_queue,
                                                data_paths,
                                                strategy_name=strategy_name,
-                                               config_dir=self.toml_path)
+                                               config_dir=self.toml_path,
+                                               heartbeat=process_worker_heartbeat,
+                                               heartbeat_interval_s=self.process_heartbeat_interval_s)
             process_worker.daemon = True
             # 重定向控制器进程输出
             process_worker.stdout = SubprocessRedirect(self.log_queue)
             process_worker.stderr = SubprocessRedirect(self.log_queue, is_stderr=True)
             process_worker.start()
-            self.processes.append(process_worker)
+            self._register_process(process_worker, process_worker_heartbeat)
             logger.info(f"process_worker process ID: {process_worker.pid}")
 
             if is_complete_workpiece_mode(strategy_name):
                 from control.DataProcessingProcess import DataProcessingProcess
                 machine_data_queue = multiprocessing.Queue()
+                data_processing_heartbeat = self._new_process_heartbeat()
                 data_processing = DataProcessingProcess(raw_data_queue=raw_data_queue,
                                                         machine_data_queue=machine_data_queue,
                                                         viz_queue=viz_queue,
-                                                        config_dir=self.toml_path)
+                                                        config_dir=self.toml_path,
+                                                        heartbeat=data_processing_heartbeat,
+                                                        heartbeat_interval_s=self.process_heartbeat_interval_s)
                 data_processing.daemon = True
                 data_processing.stdout = SubprocessRedirect(self.log_queue)
                 data_processing.stderr = SubprocessRedirect(self.log_queue, is_stderr=True)
                 data_processing.start()
-                self.processes.append(data_processing)
+                self._register_process(data_processing, data_processing_heartbeat)
                 logger.info(f"start data_processing process ID: {data_processing.pid}")
 
             # 启动PLC通信进程
+            plc_heartbeat = self._new_process_heartbeat()
             plc_handler = PlcCommunicationProcess.create(strategy_name=strategy_name,
                                                          raw_data_queue=raw_data_queue,
                                                          pulse_queue=pulse_queue,
                                                          control_queue=self.control_queue,
-                                                         machine_data_queue=machine_data_queue)
+                                                         machine_data_queue=machine_data_queue,
+                                                         heartbeat=plc_heartbeat,
+                                                         heartbeat_interval_s=self.process_heartbeat_interval_s)
             plc_handler.daemon = True
             # 重定向PLC进程输出
             plc_handler.stdout = SubprocessRedirect(self.log_queue)
             plc_handler.stderr = SubprocessRedirect(self.log_queue, is_stderr=True)
             plc_handler.start()
-            self.processes.append(plc_handler)
+            self._register_process(plc_handler, plc_heartbeat)
             logger.info(f"plc_handler process ID: {plc_handler.pid}")
             # --------------------------调试数据处理----------------------------------------
         elif self.control_type == 2:
@@ -230,12 +256,15 @@ class MainFrameController(MainFrame):
             lidar_acquisition = None
             if spray_mode == 0:
                 t0 = time.perf_counter()
+                lidar_heartbeat = self._new_process_heartbeat()
                 lidar_acquisition = LidarAcquisitionProcess(pulse_queue=pulse_queue,
                                                             raw_data_queue=raw_data_queue,
                                                             viz_queue=viz_queue,
                                                             lidar_config=lidar_config,
                                                             config_dir=self.toml_path,
-                                                            strategy_name=strategy_name)
+                                                            strategy_name=strategy_name,
+                                                            heartbeat=lidar_heartbeat,
+                                                            heartbeat_interval_s=self.process_heartbeat_interval_s)
                 logger.info(f"create lidar_acquisition object took {time.perf_counter() - t0:.3f}s")
                 lidar_acquisition.daemon = True
                 # 重定向激光采集进程输出
@@ -244,7 +273,7 @@ class MainFrameController(MainFrame):
                 t1 = time.perf_counter()
                 lidar_acquisition.start()
                 logger.info(f"lidar_acquisition.start() returned in {time.perf_counter() - t1:.3f}s")
-                self.processes.append(lidar_acquisition)
+                self._register_process(lidar_acquisition, lidar_heartbeat)
                 logger.info(f"start lidar_acquisition process ID: {lidar_acquisition.pid}")
             else:
                 logger.info("spray_mode=1 manual mode, skip starting lidar_acquisition process")
@@ -254,25 +283,31 @@ class MainFrameController(MainFrame):
                 from control.DataProcessingProcess import DataProcessingProcess
                 machine_data_queue = multiprocessing.Queue()
                 # 启动数据处理进程
+                data_processing_heartbeat = self._new_process_heartbeat()
                 data_processing = DataProcessingProcess(raw_data_queue=raw_data_queue,
                                                         machine_data_queue=machine_data_queue,
                                                         viz_queue=viz_queue,
-                                                        config_dir=self.toml_path)
+                                                        config_dir=self.toml_path,
+                                                        heartbeat=data_processing_heartbeat,
+                                                        heartbeat_interval_s=self.process_heartbeat_interval_s)
                 data_processing.daemon = True
                 # 重定向数据处理进程输出
                 data_processing.stdout = SubprocessRedirect(self.log_queue)
                 data_processing.stderr = SubprocessRedirect(self.log_queue, is_stderr=True)
                 data_processing.start()
-                self.processes.append(data_processing)
+                self._register_process(data_processing, data_processing_heartbeat)
                 logger.info(f"start data_processing process ID: {data_processing.pid}")
 
             # 使用工厂方法创建 PLC 通信进程
             t2 = time.perf_counter()
+            plc_heartbeat = self._new_process_heartbeat()
             plc_handler = PlcCommunicationProcess.create(strategy_name=strategy_name,
                                                          raw_data_queue=raw_data_queue,
                                                          pulse_queue=pulse_queue,
                                                          control_queue=self.control_queue,
-                                                         machine_data_queue=machine_data_queue)
+                                                         machine_data_queue=machine_data_queue,
+                                                         heartbeat=plc_heartbeat,
+                                                         heartbeat_interval_s=self.process_heartbeat_interval_s)
             logger.info(f"create plc_handler object took {time.perf_counter() - t2:.3f}s")
             plc_handler.daemon = True
             # 重定向PLC进程输出
@@ -281,7 +316,7 @@ class MainFrameController(MainFrame):
             t3 = time.perf_counter()
             plc_handler.start()
             logger.info(f"plc_handler.start() returned in {time.perf_counter() - t3:.3f}s")
-            self.processes.append(plc_handler)
+            self._register_process(plc_handler, plc_heartbeat)
             logger.info(f"start plc_handler process ID: {plc_handler.pid}")
             # # --------------------------系统软件运行----------------------------------------
         else:
@@ -330,20 +365,39 @@ class MainFrameController(MainFrame):
             logger.error(f"collect content error {str(e)}")
 
     def monitor_subprocesses(self, event):
-        """监控子进程状态，任一关键子进程退出都立即停机提示。"""
-        if not self.running:
+        """监控子进程退出及存活但连续无进展的状态。"""
+        if not self.running or self._process_fault_handled:
             return
 
         dead_processes = [process for process in self.processes if not process.is_alive()]
         if dead_processes:
             dead_names = ", ".join(type(process).__name__ for process in dead_processes)
-            print(f"检测到子进程退出：{dead_names}，系统重置中...")
-            self.on_stop(None)
+            self._handle_process_fault("检测到子进程异常退出", f"退出进程：{dead_names}")
+            return
 
-            self.status_text.AppendText("\n\n--- 检测到子进程异常退出 ---\n")
-            self.status_text.AppendText(f"退出进程：{dead_names}\n")
-            self.status_text.AppendText("系统已主动停机，避免链条继续运动导致数据错位或撞枪\n")
-            self.status_text.AppendText("请检查激光/PLC连接、日志和硬件状态后重新启动系统\n")
+        now = time.monotonic()
+        stale_processes = []
+        for process, heartbeat in self.process_heartbeats.items():
+            elapsed = now - float(heartbeat.value)
+            if elapsed > self.process_unresponsive_timeout_s:
+                stale_processes.append(f"{type(process).__name__}（{elapsed:.1f}秒无响应）")
+
+        if stale_processes:
+            detail = "无响应进程：" + "，".join(stale_processes)
+            self._handle_process_fault("检测到子进程无响应", detail)
+
+    def _handle_process_fault(self, title: str, detail: str):
+        """同一故障只报警一次，并在弹窗前完成有界安全停机。"""
+        if self._process_fault_handled:
+            return
+        self._process_fault_handled = True
+        message = f"{title}：{detail}。系统已主动停机，请检查激光/PLC连接、日志和硬件状态后重新启动。"
+        logger.error(message)
+        self.status_text.AppendText(f"\n\n--- {title} ---\n{detail}\n")
+        self.status_text.AppendText("系统已主动停机，避免链条继续运动导致数据错位或撞枪\n")
+        self.status_text.AppendText("请检查激光/PLC连接、日志和硬件状态后重新启动系统\n")
+        self.on_stop(None)
+        wx.MessageBox(message, "子进程异常", wx.OK | wx.ICON_ERROR)
 
     def update_visualization(self, viz_queue):
         """从队列获取点云数据并更新GL画布"""
@@ -373,12 +427,25 @@ class MainFrameController(MainFrame):
         print("停止系统...")
         self.running = False
 
-        # 停止所有进程
+        # 先通知全部子进程停止，再逐个有界等待，避免主界面卡在join()。
         for process in self.processes:
             if process.is_alive():
-                process.terminate()
-                process.join()
+                try:
+                    process.terminate()
+                except Exception as e:
+                    logger.error(f"Failed to terminate {type(process).__name__}: {str(e)}")
+
+        for process in self.processes:
+            try:
+                process.join(timeout=2.0)
+                if process.is_alive() and hasattr(process, "kill"):
+                    logger.error(f"{type(process).__name__} did not exit after terminate, forcing kill")
+                    process.kill()
+                    process.join(timeout=1.0)
+            except Exception as e:
+                logger.error(f"Failed to stop {type(process).__name__}: {str(e)}")
         self.processes = []
+        self.process_heartbeats = {}
 
         # 停止定时器
         if hasattr(self, "viz_timer"):
