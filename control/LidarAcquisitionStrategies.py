@@ -422,13 +422,44 @@ class CompleteWorkpieceStrategy(AcquisitionStrategy):
         logger.info("Raw data sent to processing queue")
 
     def send_direction_data(self, proc, direction_data: Dict):
-        """不需要逐帧发送，在send_raw_data中统一处理"""
-        pass
+        """完整工件模式不逐帧发送，只在首启动阶段用逐帧数据判断是否跳过当前工件。"""
+        if getattr(proc, "complete_skip_current_workpiece", False):
+            return
+        if not getattr(proc, "software_first_start", False):
+            return
+        if proc.start_motion_pulse is None:
+            return
+
+        has_data = any(
+            isinstance(darr, np.ndarray) and darr.size > 0
+            for darr in direction_data.values()
+        )
+        if not has_data:
+            return
+
+        pulse_diff = proc._get_forward_pulse_diff(proc.start_motion_pulse, proc.current_pulse)
+        moved_mm = pulse_diff / float(proc.read_data_config.get("pulse_to_mm", 1) or 1)
+        start_skip_mm = float(proc.read_data_config.get("start_skip_mm", 0) or 0)
+        if moved_mm <= start_skip_mm:
+            proc.complete_skip_current_workpiece = True
+            logger.info(
+                f"[CompleteWorkpiece StartupGuard] Workpiece in middle detected, skip current workpiece. "
+                f"moved_mm={moved_mm:.1f}, start_skip_mm={start_skip_mm:.1f}"
+            )
+            return
+
+        proc.software_first_start = False
+        logger.info(
+            f"[CompleteWorkpiece StartupGuard] Normal start beyond skip zone. "
+            f"moved_mm={moved_mm:.1f}, start_skip_mm={start_skip_mm:.1f}"
+        )
 
     def reset_for_next_workpiece(self, proc):
         """重置状态"""
         if proc.software_first_start:
             proc.software_first_start = False
+        if hasattr(proc, "complete_skip_current_workpiece"):
+            proc.complete_skip_current_workpiece = False
         proc._reset_base()
 
 

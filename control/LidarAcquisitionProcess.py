@@ -122,6 +122,7 @@ class LidarAcquisitionProcess(multiprocessing.Process):
         elif is_complete_workpiece_mode(self.strategy_name):
             self.software_first_start = True
             self.start_motion_pulse = None
+            self.complete_skip_current_workpiece = False
 
     def _get_max_chaincountcm(self) -> int:
         """基于 pulse 重置阈值推导 chaincountcm 的最大值。"""
@@ -183,8 +184,11 @@ class LidarAcquisitionProcess(multiprocessing.Process):
                 self.plc_reconnected = False
 
             if is_complete_workpiece_mode(self.strategy_name):
+                if getattr(self, "complete_skip_current_workpiece", False):
+                    skip_processing = True
+                    logger.info("[CompleteWorkpiece StartupGuard] skip current startup workpiece, raw data will not be sent")
                 # 首次启动 + start_skip_mmmm 内开始采集
-                if self.software_first_start and self.start_motion_pulse is not None:
+                elif self.software_first_start and self.start_motion_pulse is not None:
                     pulse_diff = self._get_forward_pulse_diff(self.start_motion_pulse, self.current_pulse)
                     moved_mm = pulse_diff / self.read_data_config["pulse_to_mm"]
                     if moved_mm <= self.read_data_config["start_skip_mm"]:
