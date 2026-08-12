@@ -22,6 +22,7 @@ from model.utils.PointsFileUtil import manage_points_files
 from model.utils.LidarDirectionUtil import filter_active_direction_map
 from model.utils.StrategyUtil import is_complete_workpiece_mode, is_continuous_bidirectional_mode, is_frame_by_frame_mode, validate_strategy_name
 from model.utils.WorkpieceOriginUtil import transform_points_for_origin
+from model.utils.ProcessHeartbeat import ProcessHeartbeat
 from control.LidarAcquisitionStrategies import AcquisitionStrategyFactory
 
 
@@ -31,7 +32,8 @@ class LidarAcquisitionProcess(multiprocessing.Process):
     支持三种策略: continuous_bidirectional, frame_by_frame, complete_workpiece
     """
 
-    def __init__(self, pulse_queue, raw_data_queue, viz_queue, lidar_config: dict, config_dir: str, strategy_name: str = "frame_by_frame"):
+    def __init__(self, pulse_queue, raw_data_queue, viz_queue, lidar_config: dict, config_dir: str,
+                 strategy_name: str = "frame_by_frame", heartbeat=None, heartbeat_interval_s: float = 1.0):
         """
         初始化采数处理
 
@@ -51,6 +53,7 @@ class LidarAcquisitionProcess(multiprocessing.Process):
         self.pulse_queue = pulse_queue
         self.viz_queue = viz_queue
         self.raw_data_queue = raw_data_queue
+        self._heartbeat = ProcessHeartbeat(heartbeat, heartbeat_interval_s)
         self.read_data_config = TomlLoader.load(f"{config_dir}\\ReadDataConfig.toml")
         self.process_config = TomlLoader.load(f"{config_dir}\\ProcessConfig.toml")
         self.draw_type = int(self.read_data_config.get("draw_type", 1))
@@ -138,6 +141,7 @@ class LidarAcquisitionProcess(multiprocessing.Process):
     def run(self):
         """主程序入口"""
         logger.info(f"LidarAcquisitionProcess.run() entered, pid={os.getpid()}")
+        self._heartbeat.touch(force=True)
         self.thread_pool = multiprocessing.pool.ThreadPool(processes=self.read_data_config["threadpool_size"])
 
         if hasattr(self, "stdout"):
@@ -163,11 +167,12 @@ class LidarAcquisitionProcess(multiprocessing.Process):
     def _acquisition_loop(self):
         """主采集循环"""
         while not self.shutdown_flag:
+            self._heartbeat.touch()
             if self.plc_disconnected:
                 self._update_pulse_data()
                 logger.warning("PLC disconnected")
                 self.strategy.reset_for_next_workpiece(self)
-                time.sleep(1)
+                self._heartbeat.sleep(1)
                 continue
 
             self.strategy.monitor_movement(self)
@@ -197,7 +202,7 @@ class LidarAcquisitionProcess(multiprocessing.Process):
                 self.strategy.send_raw_data(self)
 
             self.strategy.reset_for_next_workpiece(self)
-            time.sleep(0.1)
+            self._heartbeat.sleep(0.1)
 
     def _initialize_connections(self) -> bool:
         """初始化硬件连接"""
@@ -391,6 +396,11 @@ class LidarAcquisitionProcess(multiprocessing.Process):
 
         for attempt in range(max_retries):
             try:
+                self._heartbeat.touch()
+                try:
+                    lidar.disconnect()
+                except Exception:
+                    pass
                 if lidar.connect():
                     logger.info(f"Successfully connected to {direction} lidar {lidar_id}")
                     print(f"成功连接{direction}激光 {lidar_id}")
@@ -400,12 +410,12 @@ class LidarAcquisitionProcess(multiprocessing.Process):
                 logger.warning(f"Attempt {attempt+1} failed for {direction} lidar {lidar_id}")
 
                 if attempt < max_retries - 1:
-                    time.sleep(10)
+                    self._heartbeat.sleep(10)
 
             except Exception as e:
                 logger.error(f"Error connecting {direction} lidar {lidar_id}: {str(e)}")
                 if attempt < max_retries - 1:
-                    time.sleep(1)
+                    self._heartbeat.sleep(1)
 
         logger.error(f"Failed to connect {direction} lidar {lidar_id} after {max_retries} attempts")
         return False
@@ -526,7 +536,9 @@ class LidarAcquisitionProcess(multiprocessing.Process):
             for lidar_id in self.lidar_config.get(direction, []):
                 lidar = self.lidar_manager.get_lidar(lidar_id)
                 try:
+                    self._heartbeat.touch()
                     _, lidar_status = lidar.scan()
+                    self._heartbeat.touch()
                     polled_status = max(polled_status, int(lidar_status))
                     if self.lidar_disconnected:
                         self.lidar_reconnected = True
@@ -536,13 +548,9 @@ class LidarAcquisitionProcess(multiprocessing.Process):
                     polled_status = 3
                     self.lidar_disconnected = True
                     if self._connect_with_retry(lidar, lidar_id, direction):
-                        try:
-                            _, lidar_status = lidar.scan()
-                            polled_status = max(polled_status, int(lidar_status))
-                            self.lidar_reconnected = True
-                            self.lidar_disconnected = False
-                        except Exception as retry_error:
-                            logger.error(f"{lidar_id} Lidar poll retry failed: {str(retry_error)}")
+                        # 本周期已经采数失败，只恢复连接；下一周期重新发起完整采数请求。
+                        self.lidar_reconnected = True
+                        self.lidar_disconnected = False
 
         self.lidar_status = int(polled_status)
         self._handle_lidar_status_transition(self.lidar_status, source="poll")
@@ -564,7 +572,9 @@ class LidarAcquisitionProcess(multiprocessing.Process):
         for lidar_id in self.lidar_config[direction]:
             lidar = self.lidar_manager.get_lidar(lidar_id)
             try:
+                self._heartbeat.touch()
                 all_data = lidar.scan()
+                self._heartbeat.touch()
                 if self.lidar_disconnected:
                     self.lidar_reconnected = True
                 self.lidar_disconnected = False
@@ -576,9 +586,10 @@ class LidarAcquisitionProcess(multiprocessing.Process):
                     self._invalidate_current_workpiece(f"{direction}方向激光 {lidar_id} 连接断开")
                 if not self._connect_with_retry(lidar, lidar_id, direction):
                     return np.empty((0, 3)), np.empty((0, 3))
-                all_data = lidar.scan()
+                # 本周期丢弃残缺采数；重连后的下一周期再发送新的完整请求。
                 self.lidar_reconnected = True
                 self.lidar_disconnected = False
+                return np.empty((0, 3)), np.empty((0, 3))
 
             data = all_data[0]
             self.lidar_status = max(self.lidar_status, int(all_data[1]))

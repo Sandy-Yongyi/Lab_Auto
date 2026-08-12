@@ -1,6 +1,5 @@
 import os
 import sys
-import time
 import numpy as np
 import multiprocessing
 from model.dataprocess.complete_workpiece.DataFindBlocks import DataFindBlocks
@@ -9,15 +8,18 @@ from model.utils.TomlLoader import TomlLoader
 from model.utils.WorkpieceOriginUtil import get_origin_side, transform_points_for_origin
 from model.utils.LoggerUtil import logger
 from model.utils.LoggerUtil import check_and_rotate_log
+from model.utils.ProcessHeartbeat import ProcessHeartbeat
 
 
 class DataProcessingProcess(multiprocessing.Process):
-    def __init__(self, raw_data_queue, machine_data_queue, viz_queue=None, config_dir=None):
+    def __init__(self, raw_data_queue, machine_data_queue, viz_queue=None, config_dir=None,
+                 heartbeat=None, heartbeat_interval_s: float = 1.0):
         super().__init__()
         self.raw_data_queue = raw_data_queue
         self.machine_data_queue = machine_data_queue
         self.viz_queue = viz_queue
         self.config_dir = config_dir or (os.getcwd() + "\\model\\tomls")
+        self._heartbeat = ProcessHeartbeat(heartbeat, heartbeat_interval_s)
         self.process_config = TomlLoader.load(f"{self.config_dir}\\ProcessConfig.toml")
         self.read_data_config = TomlLoader.load(f"{self.config_dir}\\ReadDataConfig.toml")
         self.draw_type = int(self.read_data_config.get("draw_type", 1))
@@ -28,6 +30,7 @@ class DataProcessingProcess(multiprocessing.Process):
         self.stderr = sys.stderr
 
     def run(self):
+        self._heartbeat.touch(force=True)
         if hasattr(self, 'stdout'):
             sys.stdout = self.stdout
         if hasattr(self, 'stderr'):
@@ -37,6 +40,7 @@ class DataProcessingProcess(multiprocessing.Process):
 
         while not self.shutdown_flag:
             try:
+                self._heartbeat.touch()
                 # 获取原始数据
                 if not self.raw_data_queue.empty():
                     raw_data = self.raw_data_queue.get()
@@ -44,11 +48,11 @@ class DataProcessingProcess(multiprocessing.Process):
                     self._process_data(raw_data)
                     check_and_rotate_log()
                 else:
-                    time.sleep(0.05)
+                    self._heartbeat.sleep(0.05)
 
             except Exception as e:
                 logger.error(f"Data processing error: {str(e)}")
-                time.sleep(0.1)
+                self._heartbeat.sleep(0.1)
 
     def _process_data(self, raw_data):
         """
@@ -116,7 +120,9 @@ class DataProcessingProcess(multiprocessing.Process):
         if same_origin:
             process_points = transform_points_for_origin(process_points, self.read_data_config)
 
+        self._heartbeat.touch(force=True)
         processed = self.data_processor.start_process(process_points, lidar_status, data_dir=1)
+        self._heartbeat.touch(force=True)
         print(f"data_dir: {data_dir}, processed:{processed}")
         if isinstance(processed, BlockData):
             return processed

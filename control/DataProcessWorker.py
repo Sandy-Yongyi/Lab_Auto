@@ -1,7 +1,6 @@
 import os
 import queue
 import sys
-import time
 import numpy as np
 import multiprocessing
 from model.dataprocess.DataSplitting import DataSplitting
@@ -11,13 +10,15 @@ from model.utils.LidarDirectionUtil import ALL_DIRECTIONS, get_active_directions
 from model.utils.StrategyUtil import is_complete_workpiece_mode, is_frame_by_frame_mode, validate_strategy_name
 from model.utils.WorkpieceOriginUtil import get_origin_side, transform_points_for_origin
 from model.dataprocess.frame_by_frame.BuildSideFrame import build_side_frame
+from model.utils.ProcessHeartbeat import ProcessHeartbeat
 
 
 # 调试数据处理
 class DataProcessWorker(multiprocessing.Process):
     DIRECTIONS = ALL_DIRECTIONS
 
-    def __init__(self, machine_data_queue, pulse_queue, viz_queue, data_paths, data_name=None, strategy_name="frame_by_frame", config_dir=None):
+    def __init__(self, machine_data_queue, pulse_queue, viz_queue, data_paths, data_name=None,
+                 strategy_name="frame_by_frame", config_dir=None, heartbeat=None, heartbeat_interval_s: float = 1.0):
         super().__init__()
         self.pulse_queue = pulse_queue
         self.viz_queue = viz_queue
@@ -26,6 +27,7 @@ class DataProcessWorker(multiprocessing.Process):
         self.data_name = data_name
         self.strategy_name = validate_strategy_name(strategy_name)
         self.config_dir = config_dir or (os.getcwd() + "\\model\\tomls")
+        self._heartbeat = ProcessHeartbeat(heartbeat, heartbeat_interval_s)
         # 添加标准输出重定向
         self.stdout = sys.stdout
         self.stderr = sys.stderr
@@ -54,6 +56,7 @@ class DataProcessWorker(multiprocessing.Process):
         return max(1, int(round(max_pulse / pulse_to_mm / 10)))
 
     def run(self):
+        self._heartbeat.touch(force=True)
         # 重定向输出
         if hasattr(self, 'stdout'):
             sys.stdout = self.stdout
@@ -91,14 +94,16 @@ class DataProcessWorker(multiprocessing.Process):
 
         if self._uses_same_origin():
             combined_points = points_by_source.get("combined", self._empty_points())
-            combined_frames = self._split_points_into_frames(combined_points)
+            with self._heartbeat.keep_alive(max_duration_s=30):
+                combined_frames = self._split_points_into_frames(combined_points)
             for direction in self.directions:
                 self.all_frames[direction] = list(combined_frames)
             visualization_points = combined_points
         else:
             for direction in self.directions:
                 direction_points = points_by_source.get(direction, self._empty_points())
-                self.all_frames[direction] = self._split_points_into_frames(direction_points)
+                with self._heartbeat.keep_alive(max_duration_s=30):
+                    self.all_frames[direction] = self._split_points_into_frames(direction_points)
             visualization_side = get_origin_side(self.read_data_config)
             visualization_points = points_by_source.get(visualization_side, self._empty_points())
             if visualization_points.size == 0:
@@ -206,7 +211,8 @@ class DataProcessWorker(multiprocessing.Process):
                 )
                 points_by_source[source] = self._empty_points()
                 continue
-            points_by_source[source] = self._safe_load_points(path)
+            with self._heartbeat.keep_alive(max_duration_s=30):
+                points_by_source[source] = self._safe_load_points(path)
             logger.info(
                 f"Loaded debug point cloud: source={source}, path={path}, "
                 f"points={points_by_source[source].shape[0]}"
@@ -237,9 +243,11 @@ class DataProcessWorker(multiprocessing.Process):
 
     def _load_direction_frames(self, path):
         """按 Z 轴分帧加载单个方向点云。"""
-        data = self._safe_load_points(path)
+        with self._heartbeat.keep_alive(max_duration_s=30):
+            data = self._safe_load_points(path)
         logger.info(f"Loading data from: {path}, points={data.shape[0]}")
-        return self._split_points_into_frames(data)
+        with self._heartbeat.keep_alive(max_duration_s=30):
+            return self._split_points_into_frames(data)
 
     def _split_points_into_frames(self, data):
         """按 Z 间隔分帧，缺失的 Z 区间保留为空帧。"""
@@ -285,6 +293,7 @@ class DataProcessWorker(multiprocessing.Process):
 
         while True:
             try:
+                self._heartbeat.touch()
                 # 获取脉冲数据
                 current_pulse, current_fifo = self._update_pulse_data()
 
@@ -303,7 +312,7 @@ class DataProcessWorker(multiprocessing.Process):
 
             except Exception as e:
                 logger.error(f"Error in frame processing: {str(e)}")
-                time.sleep(1)
+                self._heartbeat.sleep(1)
 
     def _process_fifo_advance(self, last_fifo, current_fifo):
         """FIFO 每前进一格发送下一帧；FIFO 不变或倒退时不发送。"""
@@ -398,6 +407,7 @@ class DataProcessWorker(multiprocessing.Process):
             return
 
         for dataset in datasets:
+            self._heartbeat.touch()
             points_by_source = self._load_dataset_points(dataset)
             raw_data, _ = self._build_complete_raw_data(
                 points_by_source
@@ -429,7 +439,7 @@ class DataProcessWorker(multiprocessing.Process):
                         continue
                     self._push_visualization_data(visualization_points)
                     # time.sleep(30)
-        time.sleep(10000000)  # TODO: 调试模式下避免进程结束
+        self._heartbeat.sleep(10000000)  # 调试等待期间持续刷新进程心跳
 
     def _build_complete_raw_data(self, points_by_source):
         raw_data = {

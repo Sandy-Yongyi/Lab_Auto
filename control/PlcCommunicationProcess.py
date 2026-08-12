@@ -17,6 +17,7 @@ from model.motionplan.MotionFrameByFramePlanning import MotionFrameByFramePlanni
 from model.utils.StrategyUtil import is_complete_workpiece_mode, validate_strategy_name
 from model.utils.MachineConfigUtil import MACHINE_OFFSET_KEYS, get_machine_config_path, normalize_machine_config_offsets, normalize_machine_offset_values
 from model.motionplan.MotionCompleteWorkpiecePlanning import MotionCompleteWorkpiecePlanning
+from model.utils.ProcessHeartbeat import ProcessHeartbeat
 
 
 class SimulatedPlcData:
@@ -31,13 +32,15 @@ class SimulatedPlcData:
 
 
 class PlcCommunicationProcess(multiprocessing.Process):
-    def __init__(self, raw_data_queue, pulse_queue, control_queue, machine_data_queue=None, strategy_name="frame_by_frame"):
+    def __init__(self, raw_data_queue, pulse_queue, control_queue, machine_data_queue=None,
+                 strategy_name="frame_by_frame", heartbeat=None, heartbeat_interval_s: float = 1.0):
         super().__init__()
         self.raw_data_queue = raw_data_queue
         self.pulse_queue = pulse_queue
         self.control_queue = control_queue
         self.machine_data_queue = machine_data_queue  # 用于 complete_workpiece 模式
         self.strategy_name = validate_strategy_name(strategy_name)
+        self._heartbeat = ProcessHeartbeat(heartbeat, heartbeat_interval_s)
 
         self.config_dir = os.path.join(os.getcwd(), "model", "tomls")
         self.plc_config_path = os.path.join(self.config_dir, "PlcConfig.toml")
@@ -134,7 +137,8 @@ class PlcCommunicationProcess(multiprocessing.Process):
         return forward_gap - ring_size
 
     @staticmethod
-    def create(strategy_name, raw_data_queue, pulse_queue, control_queue, machine_data_queue=None):
+    def create(strategy_name, raw_data_queue, pulse_queue, control_queue, machine_data_queue=None,
+               heartbeat=None, heartbeat_interval_s: float = 1.0):
         """
         工厂方法：根据采集策略创建 PlcCommunicationProcess 实例
         Args:
@@ -155,6 +159,8 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 control_queue,
                 machine_data_queue=machine_data_queue,
                 strategy_name=strategy_name,
+                heartbeat=heartbeat,
+                heartbeat_interval_s=heartbeat_interval_s,
             )
         else:
             # continuous_bidirectional 和 frame_by_frame 使用 raw_data_queue
@@ -163,10 +169,13 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 pulse_queue,
                 control_queue,
                 strategy_name=strategy_name,
+                heartbeat=heartbeat,
+                heartbeat_interval_s=heartbeat_interval_s,
             )
 
     def run(self):
         logger.info(f"PlcCommunicationProcess.run() entered, pid={os.getpid()}")
+        self._heartbeat.touch(force=True)
         # 重定向输出
         if hasattr(self, "stdout"):
             sys.stdout = self.stdout
@@ -185,7 +194,7 @@ class PlcCommunicationProcess(multiprocessing.Process):
 
         except Exception as e:
             logger.error(f"Critical error in PLC handler: {str(e)}")
-            time.sleep(1)
+            self._heartbeat.sleep(1)
         finally:
             if self.plc_connected:
                 self.plc.disconnect(self.connection_type)
@@ -312,7 +321,9 @@ class PlcCommunicationProcess(multiprocessing.Process):
         """主处理循环，同时处理模拟和实际模式"""
         while True:
             time.sleep(0.09)  # 减少CPU占用
-            self._update_plc_data()
+            self._heartbeat.touch()
+            if not self._update_plc_data():
+                continue
             if is_complete_workpiece_mode(self.strategy_name):
                 self._process_workpiece_data()
                 self._sync_complete_workpiece_positions()
@@ -366,6 +377,8 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 # # 处理脉冲和定位数据
                 # self.pulse_queue.put({'pulse': self.plc_data.ChainPulse, 'fifo': self.plc_data.ChainCountCM})
 
+            return True
+
         except (ConnectionResetError, BrokenPipeError, OSError) as e:
             # 处理连接异常
             if not self.simulation_mode:
@@ -373,11 +386,12 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 # 尝试重连
                 if not self._handle_connection_error(self.plc):
                     logger.error("Failed to reconnect after connection loss. Exiting process.")
-                    return  # 重连失败退出进程
+            return False  # 本轮通信失败，不使用旧PLC数据继续计算或发送
 
         except Exception as e:
             # 处理其他异常
             logger.error(f"Unexpected error: {str(e)}")
+            return False
 
     def _advance_simulated_pulse(self, current_pulse, pulse_step):
         """仿真脉冲：递增到 max_pulse 时重置为 0。"""
@@ -813,13 +827,14 @@ class PlcCommunicationProcess(multiprocessing.Process):
         max_retries = self.read_data_config["plc_connect_max_retries"]
         for attempt in range(max_retries):
             try:
+                self._heartbeat.touch()
                 print(f"PLC连接失败，正在尝试第{attempt+1}次重连...")
                 try:
                     if plc._tcp_socket:
                         plc.disconnect(connection_type="tcp")
                 except Exception:
                     pass
-                time.sleep(10)
+                self._heartbeat.sleep(10)
                 # 尝试重连
                 if plc.connect(connection_type="tcp"):
                     logger.info("PLC reconnected successfully")
