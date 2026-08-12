@@ -830,13 +830,12 @@ class PlcCommunicationProcess(multiprocessing.Process):
                 self._heartbeat.touch()
                 print(f"PLC连接失败，正在尝试第{attempt+1}次重连...")
                 try:
-                    if plc._tcp_socket:
-                        plc.disconnect(connection_type="tcp")
+                    plc.disconnect(connection_type=self.connection_type)
                 except Exception:
                     pass
                 self._heartbeat.sleep(10)
                 # 尝试重连
-                if plc.connect(connection_type="tcp"):
+                if plc.connect(connection_type=self.connection_type):
                     logger.info("PLC reconnected successfully")
                     print("PLC重连成功.")
                     self.plc_connected = True
