@@ -87,6 +87,10 @@ diff_start_pulse = 1                     # 连续帧脉冲极差超过该值时�
 lidar_connect_max_retries = 10000        # 激光雷达最大重连次数
 plc_connect_max_retries = 10000          # PLC 最大重连次数
 raw_data_timeout_s = 10                  # 链条运动时超过该秒数未收到新激光帧，则停链保护
+socket_recv_poll_timeout_ms = 50          # Socket单次接收等待时长，单位毫秒；只等待响应，不重复发送请求
+socket_recv_max_attempts = 3              # 单次通信最多等待3个接收时间片，总超时约150毫秒
+process_heartbeat_interval_s = 1          # 子进程正常运行时更新共享心跳的最小间隔，单位秒
+process_unresponsive_timeout_s = 60       # 主进程判定子进程无响应的心跳超时阈值，单位秒
 
 
 # -----------------------------------------------------------------------------

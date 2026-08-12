@@ -25,6 +25,14 @@ class BasePlc:
         self._tcp_socket: Optional[socket.socket] = None
         self._udp_socket: Optional[socket.socket] = None
 
+        read_data_config = TomlLoader.load(os.path.join(os.getcwd(), "model", "tomls", "ReadDataConfig.toml"))
+        poll_timeout_ms = float(read_data_config.get("socket_recv_poll_timeout_ms", 50))
+        max_attempts = int(read_data_config.get("socket_recv_max_attempts", 3))
+        if poll_timeout_ms <= 0 or max_attempts <= 0:
+            raise ValueError("Socket接收超时配置必须为正数")
+        self.socket_recv_poll_timeout_s = poll_timeout_ms / 1000.0
+        self.socket_recv_max_attempts = max_attempts
+
     def connect(self, connection_type: str = "tcp") -> bool:
         """连接到PLC，连接类型可选 'tcp' 或 'udp'，返回是否成功"""
         max_retries = 1
@@ -55,9 +63,11 @@ class BasePlc:
         """断开与PLC的连接，连接类型可选 'tcp' 或 'udp'"""
         if connection_type == "tcp" and self._tcp_socket:
             self._tcp_socket.close()
+            self._tcp_socket = None
             logger.info("TCP connection to PLC closed.")
         elif connection_type == "udp" and self._udp_socket:
             self._udp_socket.close()
+            self._udp_socket = None
             logger.info("UDP connection to PLC closed.")
         else:
             raise ValueError(f"Cannot disconnect. No {connection_type.upper()} connection found.")
@@ -67,27 +77,45 @@ class BasePlc:
         if connection_type == "tcp" and not self._tcp_socket:
             raise ConnectionError("TCP socket not initialized")
 
+        if connection_type == "tcp" and self._tcp_socket is not None:
+            active_socket = self._tcp_socket
+        elif connection_type == "udp" and self._udp_socket is not None:
+            active_socket = self._udp_socket
+        else:
+            raise ConnectionError("connection_type is not supported")
+
         buffer = bytearray()
-        if self._tcp_socket is not None and connection_type == "tcp":
-            self._tcp_socket.sendall(ReadCommon)
+        total_timeout = self.socket_recv_poll_timeout_s * self.socket_recv_max_attempts
+        deadline = time.monotonic() + total_timeout
+        previous_timeout = active_socket.gettimeout()
+        try:
+            if connection_type == "tcp":
+                active_socket.sendall(ReadCommon)
 
-        while True:
-            if self._tcp_socket is not None and connection_type == "tcp":
-                chunk = self._tcp_socket.recv(4096)
-            elif self._udp_socket is not None and connection_type == "udp":
-                chunk, _ = self._udp_socket.recvfrom(4096)
-            else:
-                raise ConnectionError("connection_type is not supported")
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise socket.timeout(f"PLC响应超时，等待约{total_timeout:.3f}秒")
 
-            if not chunk:
-                raise ConnectionError("PLC connection closed")
+                active_socket.settimeout(min(self.socket_recv_poll_timeout_s, remaining))
+                try:
+                    if connection_type == "tcp":
+                        chunk = active_socket.recv(4096)
+                    else:
+                        chunk, _ = active_socket.recvfrom(4096)
+                except socket.timeout:
+                    if time.monotonic() >= deadline:
+                        raise socket.timeout(f"PLC响应超时，等待约{total_timeout:.3f}秒")
+                    continue
 
-            buffer.extend(chunk)
+                if not chunk:
+                    raise ConnectionError("PLC connection closed")
 
-            if check_start(buffer) and check_end(buffer):
-                break
-
-        return bytes(buffer)
+                buffer.extend(chunk)
+                if check_start(buffer) and check_end(buffer):
+                    return bytes(buffer)
+        finally:
+            active_socket.settimeout(previous_timeout)
 
     def scan(self, connection_type="tcp", **kwargs):
         """

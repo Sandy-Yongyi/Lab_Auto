@@ -57,6 +57,12 @@ class BaseLidar(ABC):
         read_data_config = TomlLoader.load(os.getcwd() + "\\model\\tomls\\ReadDataConfig.toml")
         self.radius_num = read_data_config["radius_num"]
         self.radius_threshold = read_data_config["radius_threshold"]
+        poll_timeout_ms = float(read_data_config.get("socket_recv_poll_timeout_ms", 50))
+        max_attempts = int(read_data_config.get("socket_recv_max_attempts", 3))
+        if poll_timeout_ms <= 0 or max_attempts <= 0:
+            raise ValueError("Socket接收超时配置必须为正数")
+        self.socket_recv_poll_timeout_s = poll_timeout_ms / 1000.0
+        self.socket_recv_max_attempts = max_attempts
 
     def connect(self) -> bool:
         max_retries = 1
@@ -78,6 +84,7 @@ class BaseLidar(ABC):
     def disconnect(self):
         if self._socket:
             self._socket.close()
+            self._socket = None
 
     def scan(self):
         raw_data = self._read_data()
@@ -109,18 +116,38 @@ class BaseLidar(ABC):
         return LidarData(self.id, radius, angles, same_cartesian, diff_cartesian), self.lidar_status
 
     def _read_data(self) -> bytes:
-        if self._socket is not None:
-            self._socket.send(AsciiCommon)
-            data = bytearray()
+        if self._socket is None:
+            raise ConnectionError("Lidar socket not initialized")
+
+        active_socket = self._socket
+        data = bytearray()
+        total_timeout = self.socket_recv_poll_timeout_s * self.socket_recv_max_attempts
+        deadline = time.monotonic() + total_timeout
+        previous_timeout = active_socket.gettimeout()
+        try:
+            active_socket.sendall(AsciiCommon)
             while True:
-                chunk = self._socket.recv(4096)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise socket.timeout(f"激光{self.id}响应超时，等待约{total_timeout:.3f}秒")
+
+                active_socket.settimeout(min(self.socket_recv_poll_timeout_s, remaining))
+                try:
+                    chunk = active_socket.recv(4096)
+                except socket.timeout:
+                    if time.monotonic() >= deadline:
+                        raise socket.timeout(f"激光{self.id}响应超时，等待约{total_timeout:.3f}秒")
+                    continue
+
                 if not chunk:
-                    break
+                    raise ConnectionError(f"Lidar {self.id} connection closed")
+
                 data.extend(chunk)
-                if b"\x02sRA" in data and b"\x03" in data:
-                    break
-            return bytes(data)
-        return b""
+                start_index = data.find(b"\x02sRA")
+                if start_index >= 0 and data.find(b"\x03", start_index) >= 0:
+                    return bytes(data)
+        finally:
+            active_socket.settimeout(previous_timeout)
 
     def _parse_data(self, raw: bytes) -> tuple[np.ndarray, np.ndarray]:
         """解析数据"""
