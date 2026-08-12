@@ -187,6 +187,7 @@ class XNIndependentYGunDistributor(BaseGunDistributor):
         base_y_min_by_gun = {}
         move_range_by_gun = {}
         index_in_region_by_gun = {}
+        fixed_center_gun_ids = set()
         top_offset = 0
 
         for plan in block_plans:
@@ -210,6 +211,8 @@ class XNIndependentYGunDistributor(BaseGunDistributor):
                 base_y_min_by_gun[gun_id] = base_y_min
                 move_range_by_gun[gun_id] = move_range
                 index_in_region_by_gun[gun_id] = index_in_region
+                if plan["fixed_at_center"]:
+                    fixed_center_gun_ids.add(gun_id)
 
             last_gun_id, last_position = sub_selected[-1]
             last_downer = max(
@@ -231,6 +234,7 @@ class XNIndependentYGunDistributor(BaseGunDistributor):
             top_offset=top_offset,
             y_limit=y_limit,
             range_constraint="inside",
+            fixed_center_gun_ids=fixed_center_gun_ids,
         )
 
     @staticmethod
@@ -265,9 +269,12 @@ class XNIndependentYGunDistributor(BaseGunDistributor):
         last_downer = max(0, target_y_min + last_index * move_range - last_position)
         return last_downer + move_range
 
-    def _build_independent_guns(self, axis_num, origin_pos, selected, base_y_min_by_gun, move_range_by_gun, index_in_region_by_gun, top_offset, y_limit, range_constraint):
+    def _build_independent_guns(
+        self, axis_num, origin_pos, selected, base_y_min_by_gun, move_range_by_gun, index_in_region_by_gun, top_offset, y_limit, range_constraint, fixed_center_gun_ids=None
+    ):
         guns = [self._zero_gun(index) for index in range(axis_num)]
         selected_ids = {gun_id for gun_id, _ in selected}
+        fixed_center_gun_ids = set(fixed_center_gun_ids or [])
         min_selected_position = min(position for _, position in selected)
         indexed_origins = self._sorted_indexed_origins(origin_pos, axis_num)
         raw_ranges = {}
@@ -289,18 +296,27 @@ class XNIndependentYGunDistributor(BaseGunDistributor):
 
         for gun_id, position in indexed_origins:
             if gun_id in selected_ids:
+                raw_downer, raw_upper = raw_ranges[gun_id]
                 gun_y_downer, gun_y_upper = self._apply_y_range_constraint(
-                    *raw_ranges[gun_id],
+                    raw_downer,
+                    raw_upper,
                     prev_downer=prev_downer,
                     prev_upper=prev_upper,
                     prevent_overlap=prevent_overlap,
                 )
+                gun_y_enable = 1
+                if gun_id in fixed_center_gun_ids and (gun_y_downer != raw_downer or gun_y_upper != raw_upper):
+                    # 短行程枪偏离工件中心后禁止喷涂，但仍停在防撞调整后的安全位置。
+                    safe_position = max(gun_y_downer, gun_y_upper)
+                    gun_y_downer = safe_position
+                    gun_y_upper = safe_position
+                    gun_y_enable = 0
                 prev_downer = gun_y_downer
                 prev_upper = gun_y_upper
 
                 guns[gun_id] = DistribeGunData(
                     gun_id=gun_id,
-                    gun_y_enable=1,
+                    gun_y_enable=gun_y_enable,
                     gun_y_downer=int(round(gun_y_downer)),
                     gun_y_upper=int(round(gun_y_upper)),
                     gun_r_angle=0,

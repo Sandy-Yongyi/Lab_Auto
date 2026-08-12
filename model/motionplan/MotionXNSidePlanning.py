@@ -542,10 +542,10 @@ class MotionXNSidePlanning:
         return axis_cmds
 
     def _prepare_next_stage(self, ctx, gun_group, r_angle):
-        r_angle = self._resolve_side_r_angle(r_angle)
         machine_cfg = ctx["machine_cfg"]
         plc_data = ctx["plc_data"]
         runtime_cfg = ctx["runtime_cfg"]
+        # 收枪期间每根 Y/R 轴始终保持各自当前位置，只允许 X 收枪和 Z 跟踪或回安全位置。
         axis_cmds = self.motiontotarget.hold_current_position(machine_cfg, plc_data)
         x_target = self._get_outside_wait_x_target(ctx)
         enabled_by_id = self._get_enabled_guns_by_id(gun_group)
@@ -559,31 +559,23 @@ class MotionXNSidePlanning:
         if x_ready:
             z_target = self._get_safe_z_target(machine_cfg)
             z_speed = self._get_back_z_speed(ctx)
-            y_target = get_axis_safe_pos(machine_cfg, "y", default=0)
         else:
             z_target = self._get_work_z_target(machine_cfg)
             z_speed = self._get_work_z_speed(ctx)
-            y_target = self._get_axis_pos(machine_cfg, plc_data, "y")
 
         axis_cmds["z"] = self._build_z_axis(machine_cfg, z_target, z_speed)
-        axis_cmds.update(
-            self._build_gun_axes(
-                machine_cfg,
-                plc_data,
-                enabled_by_id,
-                x_target,
-                0,
-                hold_current=False,
-                x_speed=int(runtime_cfg.get("x_pos_speed", machine_cfg.get("x_pos_speed", 100)) or 100),
-                r_target=r_angle,
-                apply_r_to_all=True,
-            )
+        gun_axis_cmds = self._build_gun_axes(
+            machine_cfg,
+            plc_data,
+            enabled_by_id,
+            x_target,
+            0,
+            hold_current=False,
+            x_speed=int(runtime_cfg.get("x_pos_speed", machine_cfg.get("x_pos_speed", 100)) or 100),
         )
-        y_speed = int(runtime_cfg.get("y_pos_speed", machine_cfg.get("y_pos_speed", 100)) or 100)
-        axis_cmds["y"] = self._build_y_axis(machine_cfg, y_target, y_speed)
+        axis_cmds.update({axis_name: axis_data for axis_name, axis_data in gun_axis_cmds.items() if axis_name.startswith("x")})
 
-        ready = x_ready
-        return axis_cmds, ready
+        return axis_cmds, x_ready
 
     def _build_gun_axes(self, machine_cfg, plc_data, enabled_by_id, x_target, x_status, hold_current, x_speed=None,
                         r_target=None, apply_r_to_all=False, status_enabled_by_id=None):
