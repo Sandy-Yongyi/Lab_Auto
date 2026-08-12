@@ -1,8 +1,10 @@
 import os
 import queue
 import sys
+import time
 import numpy as np
 import multiprocessing
+from contextlib import nullcontext
 from model.dataprocess.DataSplitting import DataSplitting
 from model.utils.LoggerUtil import logger
 from model.utils.TomlLoader import TomlLoader
@@ -55,6 +57,24 @@ class DataProcessWorker(multiprocessing.Process):
         pulse_to_mm = float(self.read_data_config.get("pulse_to_mm", 1) or 1)
         return max(1, int(round(max_pulse / pulse_to_mm / 10)))
 
+    def _heartbeat_guard(self):
+        heartbeat = getattr(self, "_heartbeat", None)
+        if heartbeat is None:
+            return nullcontext()
+        return heartbeat.keep_alive(max_duration_s=30)
+
+    def _heartbeat_touch(self):
+        heartbeat = getattr(self, "_heartbeat", None)
+        if heartbeat is not None:
+            heartbeat.touch()
+
+    def _heartbeat_sleep(self, seconds):
+        heartbeat = getattr(self, "_heartbeat", None)
+        if heartbeat is None:
+            time.sleep(seconds)
+            return
+        heartbeat.sleep(seconds)
+
     def run(self):
         self._heartbeat.touch(force=True)
         # 重定向输出
@@ -94,7 +114,7 @@ class DataProcessWorker(multiprocessing.Process):
 
         if self._uses_same_origin():
             combined_points = points_by_source.get("combined", self._empty_points())
-            with self._heartbeat.keep_alive(max_duration_s=30):
+            with self._heartbeat_guard():
                 combined_frames = self._split_points_into_frames(combined_points)
             for direction in self.directions:
                 self.all_frames[direction] = list(combined_frames)
@@ -102,7 +122,7 @@ class DataProcessWorker(multiprocessing.Process):
         else:
             for direction in self.directions:
                 direction_points = points_by_source.get(direction, self._empty_points())
-                with self._heartbeat.keep_alive(max_duration_s=30):
+                with self._heartbeat_guard():
                     self.all_frames[direction] = self._split_points_into_frames(direction_points)
             visualization_side = get_origin_side(self.read_data_config)
             visualization_points = points_by_source.get(visualization_side, self._empty_points())
@@ -211,7 +231,7 @@ class DataProcessWorker(multiprocessing.Process):
                 )
                 points_by_source[source] = self._empty_points()
                 continue
-            with self._heartbeat.keep_alive(max_duration_s=30):
+            with self._heartbeat_guard():
                 points_by_source[source] = self._safe_load_points(path)
             logger.info(
                 f"Loaded debug point cloud: source={source}, path={path}, "
@@ -243,10 +263,10 @@ class DataProcessWorker(multiprocessing.Process):
 
     def _load_direction_frames(self, path):
         """按 Z 轴分帧加载单个方向点云。"""
-        with self._heartbeat.keep_alive(max_duration_s=30):
+        with self._heartbeat_guard():
             data = self._safe_load_points(path)
         logger.info(f"Loading data from: {path}, points={data.shape[0]}")
-        with self._heartbeat.keep_alive(max_duration_s=30):
+        with self._heartbeat_guard():
             return self._split_points_into_frames(data)
 
     def _split_points_into_frames(self, data):
@@ -293,7 +313,7 @@ class DataProcessWorker(multiprocessing.Process):
 
         while True:
             try:
-                self._heartbeat.touch()
+                self._heartbeat_touch()
                 # 获取脉冲数据
                 current_pulse, current_fifo = self._update_pulse_data()
 
@@ -312,7 +332,7 @@ class DataProcessWorker(multiprocessing.Process):
 
             except Exception as e:
                 logger.error(f"Error in frame processing: {str(e)}")
-                self._heartbeat.sleep(1)
+                self._heartbeat_sleep(1)
 
     def _process_fifo_advance(self, last_fifo, current_fifo):
         """FIFO 每前进一格发送下一帧；FIFO 不变或倒退时不发送。"""
@@ -407,7 +427,7 @@ class DataProcessWorker(multiprocessing.Process):
             return
 
         for dataset in datasets:
-            self._heartbeat.touch()
+            self._heartbeat_touch()
             points_by_source = self._load_dataset_points(dataset)
             raw_data, _ = self._build_complete_raw_data(
                 points_by_source
@@ -439,7 +459,7 @@ class DataProcessWorker(multiprocessing.Process):
                         continue
                     self._push_visualization_data(visualization_points)
                     # time.sleep(30)
-        self._heartbeat.sleep(10000000)  # 调试等待期间持续刷新进程心跳
+        self._heartbeat_sleep(10000000)  # 正式进程持续刷新心跳，兼容旧调试调用
 
     def _build_complete_raw_data(self, points_by_source):
         raw_data = {
