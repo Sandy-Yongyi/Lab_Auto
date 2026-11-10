@@ -953,7 +953,7 @@ class MotionOutFxFramePlanningTests(unittest.TestCase):
         self.assertEqual(axis_cmds["x1"].Pos, 0)
         self.assertEqual(axis_cmds["x2"].Pos, 0)
 
-    def test_x_status_offset_changes_status_timing_without_changing_target(self):
+    def test_x_status_offset_does_not_advance_tail_shutoff_or_change_target(self):
         self.planner.spray_cfg["frame_x_interpolation_enabled"] = 0
         state = self.planner._get_state(0)
         state.stage = "end"
@@ -974,7 +974,7 @@ class MotionOutFxFramePlanningTests(unittest.TestCase):
         )
         self.assertEqual(without_offset["x1"].Pos, with_offset["x1"].Pos)
         self.assertEqual(without_offset["x1"].Status, 1)
-        self.assertEqual(with_offset["x1"].Status, 0)
+        self.assertEqual(with_offset["x1"].Status, 1)
 
     def test_xn_side_r_axes_are_commanded_to_zero(self):
         machine_cfg = dict(self.machine_cfg)

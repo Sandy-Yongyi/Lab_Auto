@@ -68,8 +68,8 @@ recip_reduce_distance = 100
 install_orietation = "left"
 max_limit_speed = [250, 500, 500, 160]
 min_limit_pos = [0, 0, 0, -180]
-max_limit_pos = [900, 900, 900, 180]
-origin_pos = [1120, 1420, 1720, 2020, 2320, 2620]
+max_limit_pos = [1000, 900, 900, 180]
+origin_pos = [1090, 1390, 1690, 1990, 2290, 2590]
 safe_pos = [0, 0, 0, 0]
 
 [1.flat]
@@ -129,8 +129,8 @@ recip_reduce_distance = 100
 install_orietation = "right"
 max_limit_speed = [250, 500, 500, 160]
 min_limit_pos = [0, 0, 0, -180]
-max_limit_pos = [900, 900, 900, 180]
-origin_pos = [1120, 1420, 1720, 2020, 2320, 2620]
+max_limit_pos = [1000, 900, 900, 180]
+origin_pos = [1165, 1465, 1765, 2065, 2365, 2665]
 safe_pos = [0, 0, 0, 0]
 
 [2.flat]

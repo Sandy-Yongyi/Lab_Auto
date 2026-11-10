@@ -27,21 +27,21 @@ MACHINE_OFFSET_KEYS = (
 )
 
 
-def normalize_offset_value(value, default: int = DEFAULT_MACHINE_OFFSET) -> int:
-    """偏移缺失、无效或不大于 0 时使用安全默认值。"""
+def normalize_offset_value(value, default: int = DEFAULT_MACHINE_OFFSET, *, allow_zero: bool = False) -> int:
+    """无效偏移使用默认值；允许为零的参数保留显式配置的 0。"""
     try:
         offset = int(value)
     except (TypeError, ValueError):
         return int(default)
-    return offset if offset > 0 else int(default)
+    return offset if offset > 0 or (allow_zero and offset == 0) else int(default)
 
 
 def get_machine_offset(machine_cfg: dict, key: str, runtime_cfg: dict | None = None,
                        default: int = DEFAULT_MACHINE_OFFSET) -> int:
     """优先读取运行时偏移，并统一处理无效值。"""
     if runtime_cfg is not None and key in runtime_cfg:
-        return normalize_offset_value(runtime_cfg.get(key), default)
-    return normalize_offset_value(machine_cfg.get(key), default)
+        return normalize_offset_value(runtime_cfg.get(key), default, allow_zero=key == "x_status_offset")
+    return normalize_offset_value(machine_cfg.get(key), default, allow_zero=key == "x_status_offset")
 
 
 def normalize_machine_offset_values(config: dict, fill_missing: bool = True) -> dict:
@@ -49,7 +49,7 @@ def normalize_machine_offset_values(config: dict, fill_missing: bool = True) -> 
     normalized = dict(config or {})
     for key in MACHINE_OFFSET_KEYS:
         if fill_missing or key in normalized:
-            normalized[key] = normalize_offset_value(normalized.get(key))
+            normalized[key] = normalize_offset_value(normalized.get(key), allow_zero=key == "x_status_offset")
 
     flat_cfg = normalized.get("flat")
     if isinstance(flat_cfg, dict):
