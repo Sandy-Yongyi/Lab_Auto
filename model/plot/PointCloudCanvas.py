@@ -217,8 +217,11 @@ class PointCloudCanvas(glcanvas.GLCanvas):
                         if getattr(jig, 'jig_z_min', None) is None or getattr(jig, 'jig_z_max', None) is None:
                             continue
 
+                        jig_x_min = getattr(jig, 'jig_x_min', None)
+                        jig_x_max = getattr(jig, 'jig_x_max', None)
                         lines = self._create_box_lines(
-                            out_x_min, out_x_max,
+                            out_x_min if jig_x_min is None else jig_x_min,
+                            out_x_max if jig_x_max is None else jig_x_max,
                             getattr(jig, 'jig_y_min', 0), getattr(jig, 'jig_y_max', 0),
                             getattr(jig, 'jig_z_min', 0), getattr(jig, 'jig_z_max', 0)
                         )
@@ -268,8 +271,8 @@ class PointCloudCanvas(glcanvas.GLCanvas):
             self.box_lines.append(lines)
             self.box_colors.append([0.0, 0.0, 1.0])
 
-        # inside_data（绿）
-        inside_data = boxes_data.inside_data if is_block_data_obj else boxes_data.get("inside_data", [])
+        # inside_data（黑）
+        inside_data = boxes_data.get("inside_data", [])
         if inside_data:
             for inside_obj in inside_data:
                 subinside_list = getattr(inside_obj, 'subinside_datalist', [])
@@ -285,8 +288,9 @@ class PointCloudCanvas(glcanvas.GLCanvas):
 
         self._request_refresh()
 
-    def _create_box_lines(self, x_min, x_max, y_min, y_max, z_min, z_max):
-        """生成方框的 12 条边（保持你的实现不变）"""
+    @staticmethod
+    def _create_box_lines(x_min, x_max, y_min, y_max, z_min, z_max):
+        """生成方框的 12 条边。"""
         corners = np.array([
             [x_min, y_min, z_min], [x_min, y_min, z_max],
             [x_min, y_max, z_min], [x_min, y_max, z_max],
@@ -303,14 +307,7 @@ class PointCloudCanvas(glcanvas.GLCanvas):
             (5, 7), (6, 7)
         ]
 
-        lines = np.empty((len(edges) * 2, 3), dtype=np.float32)
-        k = 0
-        for i, j in edges:
-            lines[k] = corners[i]
-            k += 1
-            lines[k] = corners[j]
-            k += 1
-        return lines
+        return corners[np.ravel(edges)]
 
     def _request_refresh(self):
         """合并短时间内多次刷新请求，最大 30 FPS"""

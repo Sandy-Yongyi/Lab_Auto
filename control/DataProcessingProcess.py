@@ -3,6 +3,7 @@ import sys
 import numpy as np
 import multiprocessing
 from model.dataprocess.complete_workpiece.DataFindBlocks import DataFindBlocks
+from model.dataprocess.complete_workpiece.DataPartitionWholeCloud import DataPartitionWholeCloud
 from model.formats.complete_workpiece.BlockDataFormat import BlockData
 from model.utils.TomlLoader import TomlLoader
 from model.utils.WorkpieceOriginUtil import get_origin_side, transform_points_for_origin
@@ -13,11 +14,12 @@ from model.utils.ProcessHeartbeat import ProcessHeartbeat
 
 class DataProcessingProcess(multiprocessing.Process):
     def __init__(self, raw_data_queue, machine_data_queue, viz_queue=None, config_dir=None,
-                 heartbeat=None, heartbeat_interval_s: float = 1.0):
+                 heartbeat=None, heartbeat_interval_s: float = 1.0, debug_processing_done=None):
         super().__init__()
         self.raw_data_queue = raw_data_queue
         self.machine_data_queue = machine_data_queue
         self.viz_queue = viz_queue
+        self.debug_processing_done = debug_processing_done
         self.config_dir = config_dir or (os.getcwd() + "\\model\\tomls")
         self._heartbeat = ProcessHeartbeat(heartbeat, heartbeat_interval_s)
         self.process_config = TomlLoader.load(f"{self.config_dir}\\ProcessConfig.toml")
@@ -35,8 +37,13 @@ class DataProcessingProcess(multiprocessing.Process):
             sys.stdout = self.stdout
         if hasattr(self, 'stderr'):
             sys.stderr = self.stderr
-        # 初始化数据处理控制器
-        self.data_processor = DataFindBlocks()
+        if self.process_config["find_boundary_type"] == 3:
+            self._partition_points = DataPartitionWholeCloud(self.process_config).process
+        else:
+            legacy_processor = DataFindBlocks()
+            legacy_processor.process_config = self.process_config
+            legacy_processor.find_y_plane = self.process_config["find_y_plane"]
+            self._partition_points = legacy_processor.start_process
 
         while not self.shutdown_flag:
             try:
@@ -45,7 +52,11 @@ class DataProcessingProcess(multiprocessing.Process):
                 if not self.raw_data_queue.empty():
                     raw_data = self.raw_data_queue.get()
                     logger.info("DataProcessingProcess receive Raw data")
-                    self._process_data(raw_data)
+                    try:
+                        self._process_data(raw_data)
+                    finally:
+                        if self.debug_processing_done is not None:
+                            self.debug_processing_done.set()
                     check_and_rotate_log()
                 else:
                     self._heartbeat.sleep(0.05)
@@ -100,7 +111,6 @@ class DataProcessingProcess(multiprocessing.Process):
                 if isinstance(block_data, BlockData):
                     self._push_visualization_data(data, block_data)
                     result[direction] = {"stop_pulse": stop_pulse, "data": block_data}
-                    # time.sleep(30)  # TODO：调试模式下看数据
 
         # 发送处理结果
         self.machine_data_queue.put(result)
@@ -121,8 +131,13 @@ class DataProcessingProcess(multiprocessing.Process):
             process_points = transform_points_for_origin(process_points, self.read_data_config)
 
         self._heartbeat.touch(force=True)
-        processed = self.data_processor.start_process(process_points, lidar_status, data_dir=1)
-        self._heartbeat.touch(force=True)
+        try:
+            processed = self._partition_points(process_points, lidar_status, data_dir=1)
+        except Exception:
+            logger.exception("Workpiece partition failed for data_dir=%s", data_dir)
+            return None
+        finally:
+            self._heartbeat.touch(force=True)
         print(f"data_dir: {data_dir}, processed:{processed}")
         if isinstance(processed, BlockData):
             return processed

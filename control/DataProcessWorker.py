@@ -20,13 +20,15 @@ class DataProcessWorker(multiprocessing.Process):
     DIRECTIONS = ALL_DIRECTIONS
 
     def __init__(self, machine_data_queue, pulse_queue, viz_queue, data_paths, data_name=None,
-                 strategy_name="frame_by_frame", config_dir=None, heartbeat=None, heartbeat_interval_s: float = 1.0):
+                 strategy_name="frame_by_frame", config_dir=None, heartbeat=None, heartbeat_interval_s: float = 1.0,
+                 debug_processing_done=None):
         super().__init__()
         self.pulse_queue = pulse_queue
         self.viz_queue = viz_queue
         self.machine_data_queue = machine_data_queue
         self.data_paths = data_paths
         self.data_name = data_name
+        self.debug_processing_done = debug_processing_done
         self.strategy_name = validate_strategy_name(strategy_name)
         self.config_dir = config_dir or (os.getcwd() + "\\model\\tomls")
         self._heartbeat = ProcessHeartbeat(heartbeat, heartbeat_interval_s)
@@ -426,7 +428,8 @@ class DataProcessWorker(multiprocessing.Process):
             logger.warning(f"No complete workpiece debug dataset found in: {self.data_paths}")
             return
 
-        for dataset in datasets:
+        processing_done = getattr(self, "debug_processing_done", None)
+        for index, dataset in enumerate(datasets):
             self._heartbeat_touch()
             points_by_source = self._load_dataset_points(dataset)
             raw_data, _ = self._build_complete_raw_data(
@@ -438,6 +441,8 @@ class DataProcessWorker(multiprocessing.Process):
                 )
                 continue
 
+            if processing_done is not None:
+                processing_done.clear()
             self.machine_data_queue.put(raw_data)
             logger.info(
                 f"Sent complete workpiece debug data: dataset={dataset['name']}, "
@@ -458,7 +463,14 @@ class DataProcessWorker(multiprocessing.Process):
                     if visualization_points.size == 0:
                         continue
                     self._push_visualization_data(visualization_points)
-                    # time.sleep(30)
+
+            if processing_done is not None:
+                while not processing_done.wait(timeout=0.25):
+                    self._heartbeat_touch()
+
+            if index + 1 < len(datasets):
+                logger.info(f"Waiting 30 seconds before the next debug dataset after '{dataset['name']}'")
+                self._heartbeat_sleep(30)
         self._heartbeat_sleep(10000000)  # 正式进程持续刷新心跳，兼容旧调试调用
 
     def _build_complete_raw_data(self, points_by_source):

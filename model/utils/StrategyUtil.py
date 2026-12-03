@@ -40,6 +40,13 @@ def is_complete_workpiece_mode(strategy_name: str) -> bool:
     return strategy_name == COMPLETE_WORKPIECE_STRATEGY
 
 
+def get_spray_function_type(strategy_name: str, mode_config: dict) -> int:
+    """整件模式可启用顶底喷涂，旧配置默认使用侧面喷涂。"""
+    if is_complete_workpiece_mode(strategy_name) and mode_config.get("function_type") == 2:
+        return 2
+    return 1
+
+
 def is_frame_by_frame_mode(strategy_name: str) -> bool:
     """是否为帧队列模式。"""
     validate_strategy_name(strategy_name)

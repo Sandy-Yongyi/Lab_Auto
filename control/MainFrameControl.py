@@ -160,7 +160,7 @@ class MainFrameController(MainFrame):
             print("系统已在运行中")
             return
 
-        print("now start main.exe version is 2026/7/27 PM")
+        print("now start main.exe version is 2026/12/2 PM")
         print("启动系统...")
         self.running = True
         self._process_fault_handled = False
@@ -182,14 +182,16 @@ class MainFrameController(MainFrame):
 
         if self.control_type == 1:
             # --------------------------调试数据处理----------------------------------------
-            data_paths = r"D:\draw_points\temp"
-            data_name = "20260716_102537.txt"  # 陕西中集
+            data_paths = r"D:\draw_points\6Lab"
 
             # 创建进程通信队列
             raw_data_queue = multiprocessing.Queue()
             pulse_queue = multiprocessing.Queue()
             viz_queue = multiprocessing.Queue()
             machine_data_queue = None
+            debug_processing_done = (
+                multiprocessing.Event() if is_complete_workpiece_mode(strategy_name) else None
+            )
 
             # 启动调试数据导入进程：直接按 frame_by_frame 方式向 PLC 通讯进程提供帧数据
             process_worker_heartbeat = self._new_process_heartbeat()
@@ -197,10 +199,12 @@ class MainFrameController(MainFrame):
                                                pulse_queue,
                                                viz_queue,
                                                data_paths,
+                                               data_name=None,
                                                strategy_name=strategy_name,
                                                config_dir=self.toml_path,
                                                heartbeat=process_worker_heartbeat,
-                                               heartbeat_interval_s=self.process_heartbeat_interval_s)
+                                               heartbeat_interval_s=self.process_heartbeat_interval_s,
+                                               debug_processing_done=debug_processing_done)
             process_worker.daemon = True
             # 重定向控制器进程输出
             process_worker.stdout = SubprocessRedirect(self.log_queue)
@@ -218,7 +222,8 @@ class MainFrameController(MainFrame):
                                                         viz_queue=viz_queue,
                                                         config_dir=self.toml_path,
                                                         heartbeat=data_processing_heartbeat,
-                                                        heartbeat_interval_s=self.process_heartbeat_interval_s)
+                                                        heartbeat_interval_s=self.process_heartbeat_interval_s,
+                                                        debug_processing_done=debug_processing_done)
                 data_processing.daemon = True
                 data_processing.stdout = SubprocessRedirect(self.log_queue)
                 data_processing.stderr = SubprocessRedirect(self.log_queue, is_stderr=True)

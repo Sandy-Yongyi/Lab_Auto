@@ -376,6 +376,7 @@ class XNSideYDistributorTests(unittest.TestCase):
         shared = RecordingDistributor(["shared"])
         independent = RecordingDistributor(["independent"])
         distributor = gun_distributor_class.__new__(gun_distributor_class)
+        distributor.function_type = 1
         distributor.shared_side_distributor = shared
         distributor.independent_side_distributor = independent
         distributor.spray_cfg = {"xn_side_y_mode": 0}

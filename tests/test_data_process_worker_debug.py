@@ -2,15 +2,40 @@ import queue
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from control.DataProcessWorker import DataProcessWorker
+from control.DataProcessingProcess import DataProcessingProcess
 from model.dataprocess.DataSplitting import DataSplitting
+from model.dataprocess.complete_workpiece.DataFindBlocks import DataFindBlocks
+from model.dataprocess.complete_workpiece.DataPartitionWholeCloud import DataPartitionWholeCloud
+from model.formats.complete_workpiece.BlockDataFormat import BlockData
 
 
 class DataProcessWorkerDebugTests(unittest.TestCase):
+    def test_processing_process_selects_the_partition_algorithm(self):
+        for mode in (1, 2, 3):
+            with self.subTest(mode=mode):
+                raw, output = queue.Queue(), queue.Queue()
+                processor = DataProcessingProcess(raw, output)
+                processor.process_config["find_boundary_type"] = mode
+                raw.put({"all_data": np.array([[100, 1200, 0]])})
+                block = BlockData()
+                with (
+                    patch.object(DataFindBlocks, "start_process", return_value=block) as legacy,
+                    patch.object(DataPartitionWholeCloud, "process", return_value=block) as whole_cloud,
+                    patch("control.DataProcessingProcess.check_and_rotate_log",
+                          side_effect=lambda: setattr(processor, "shutdown_flag", True)),
+                ):
+                    processor.run()
+
+                self.assertEqual(output.get_nowait(), 0)
+                self.assertIs(output.get_nowait()["left"]["data"], block)
+                self.assertEqual(legacy.call_count, int(mode != 3))
+                self.assertEqual(whole_cloud.call_count, int(mode == 3))
+
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.data_dir = Path(self.temp_dir.name)
@@ -177,6 +202,26 @@ class DataProcessWorkerDebugTests(unittest.TestCase):
         self.assertEqual(first_packet["right_data"][0, 0], 201)
         self.assertEqual(second_packet["left_data"][0, 0], 102)
         self.assertEqual(second_packet["right_data"][0, 0], 202)
+
+    def test_folder_replay_waits_for_processing_then_pauses_between_point_clouds(self):
+        self.write_points("combined_first.txt", [(111, 1200, 0)])
+        self.write_points("combined_second.txt", [(222, 1200, 0)])
+        worker = self.build_worker(1, strategy="complete_workpiece", data_name=None)
+        worker.debug_processing_done = Mock()
+        events = []
+
+        def complete_processing(timeout):
+            self.assertTrue(worker.machine_data_queue.qsize() == 1)
+            packet = worker.machine_data_queue.get_nowait()
+            events.append(("processed", int(packet["all_data"][0, 0])))
+            return True
+
+        worker.debug_processing_done.wait.side_effect = complete_processing
+        with patch.object(worker, "_heartbeat_sleep", side_effect=lambda seconds: events.append(("sleep", seconds))):
+            worker._process_complete_workpieces()
+
+        self.assertEqual(events[:3], [("processed", 111), ("sleep", 30), ("processed", 222)])
+        self.assertTrue(all(event != ("sleep", 30) for event in events[3:]))
 
     @staticmethod
     def get_first_x_min(axis_frame):

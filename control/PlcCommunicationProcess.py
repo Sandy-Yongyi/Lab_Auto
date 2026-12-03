@@ -14,7 +14,7 @@ from model.formats.complete_workpiece.BlockDataFormat import BlockData
 from model.formats.frame_by_frame.AxisFrameDataFormat import AxisFrameData
 from model.dataprocess.complete_workpiece.GunDistributor import GunDistributor
 from model.motionplan.MotionFrameByFramePlanning import MotionFrameByFramePlanning
-from model.utils.StrategyUtil import is_complete_workpiece_mode, validate_strategy_name
+from model.utils.StrategyUtil import get_spray_function_type, is_complete_workpiece_mode, validate_strategy_name
 from model.utils.MachineConfigUtil import MACHINE_OFFSET_KEYS, get_machine_config_path, normalize_machine_config_offsets, normalize_machine_offset_values
 from model.motionplan.MotionCompleteWorkpiecePlanning import MotionCompleteWorkpiecePlanning
 from model.utils.ProcessHeartbeat import ProcessHeartbeat
@@ -208,9 +208,10 @@ class PlcCommunicationProcess(multiprocessing.Process):
         self.machine_config = normalize_machine_config_offsets(TomlLoader.load(self.machine_config_path))
         self.runtime_spray_config = TomlLoader.load(self.spray_config_path)
         self.mode_config = TomlLoader.load(self.mode_config_path)
+        function_type = get_spray_function_type(self.strategy_name, self.mode_config)
         self.frame_by_frame_motion_planner = MotionFrameByFramePlanning()
-        self.complete_workpiece_planner = MotionCompleteWorkpiecePlanning()
-        self.gun_distributor = GunDistributor(machine_cfg=self.machine_config)
+        self.complete_workpiece_planner = MotionCompleteWorkpiecePlanning(function_type=function_type)
+        self.gun_distributor = GunDistributor(machine_cfg=self.machine_config, function_type=function_type)
         spray_mode = int(self.mode_config.get("spray_mode", 0) or 0)
         mode_text = "手动模式" if spray_mode == 1 else "自动模式"
         logger.info(f"PLC runtime spray mode: {mode_text} (spray_mode={spray_mode})")

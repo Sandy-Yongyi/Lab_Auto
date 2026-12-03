@@ -10,6 +10,7 @@ from model.dataprocess.complete_workpiece.gun_distributors.InUpGunDistributor im
 from model.dataprocess.complete_workpiece.gun_distributors.OutDownGunDistributor import OutDownGunDistributor
 from model.dataprocess.complete_workpiece.gun_distributors.OutFxGunDistributor import OutFxGunDistributor
 from model.dataprocess.complete_workpiece.gun_distributors.OutUpGunDistributor import OutUpGunDistributor
+from model.dataprocess.complete_workpiece.gun_distributors.XN6AxisUpDOWNGunDistributor import XN6AxisUpDOWNGunDistributor
 from model.dataprocess.complete_workpiece.gun_distributors.XNIndependentYGunDistributor import XNIndependentYGunDistributor
 from model.dataprocess.complete_workpiece.gun_distributors.XNSharedYGunDistributor import XNSharedYGunDistributor
 from model.dataprocess.complete_workpiece.gun_distributors.XNUpDownGunDistributor import XNUpDownGunDistributor
@@ -24,7 +25,8 @@ class GunDistributor:
     XN_SIDE_MACHINE_TYPES = {"xn_side"}
     NO_DISTRIBUTE_MACHINE_TYPES = {"out_lift", "out_rotate", "in_rotate", "in_lift"}
 
-    def __init__(self, machine_cfg=None):
+    def __init__(self, machine_cfg=None, *, function_type=1):
+        self.function_type = function_type
         machine_config_path = get_machine_config_path(
             os.path.join(os.getcwd(), "model", "tomls"),
             "complete_workpiece",
@@ -38,6 +40,7 @@ class GunDistributor:
         self.shared_side_distributor = XNSharedYGunDistributor()
         self.independent_side_distributor = XNIndependentYGunDistributor()
         self.updown_distributor = XNUpDownGunDistributor()
+        self.xn_6axis_updown_distributor = XN6AxisUpDOWNGunDistributor()
         self.out_down_distributor = OutDownGunDistributor()
         self.out_fx_distributor = OutFxGunDistributor()
         self.out_up_distributor = OutUpGunDistributor()
@@ -88,7 +91,7 @@ class GunDistributor:
             if machine_type in self.OUT_FX_MACHINE_TYPES:
                 gun_groups = self.out_fx_distributor.distribute(blockdata, machine_cfg, gun_distance)
                 return SingleMachineData(machine_id=machine_id, gun_groups=gun_groups)
-            if machine_type in self.XN_SIDE_MACHINE_TYPES:
+            if machine_type in self.XN_SIDE_MACHINE_TYPES and self.function_type != 2:
                 flat_blockdata = deepcopy(blockdata)
                 flat_blockdata.inside_data = []
                 gun_groups = self._get_xn_side_distributor().distribute(flat_blockdata, machine_cfg, gun_distance)
@@ -101,7 +104,10 @@ class GunDistributor:
         elif machine_type in self.XN_UPDOWN_MACHINE_TYPES:
             gun_groups = self.updown_distributor.distribute(blockdata, machine_cfg, spray_width_distance)
         elif machine_type in self.XN_SIDE_MACHINE_TYPES:
-            gun_groups = self._get_xn_side_distributor().distribute(blockdata, machine_cfg, gun_distance)
+            if self.function_type == 2:
+                gun_groups = self.xn_6axis_updown_distributor.distribute(blockdata, machine_cfg, gun_distance)
+            else:
+                gun_groups = self._get_xn_side_distributor().distribute(blockdata, machine_cfg, gun_distance)
         elif machine_type in self.OUT_UP_MACHINE_TYPES:
             gun_groups = self.out_up_distributor.distribute(blockdata, machine_cfg)
         elif machine_type in self.OUT_DOWN_MACHINE_TYPES:

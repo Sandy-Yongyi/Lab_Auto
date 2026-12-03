@@ -5,6 +5,7 @@ from model.motionplan.MachineAxisMap import apply_device_axes_to_list
 from model.motionplan.MotionCleaningPlanning import MotionCleaningPlanning
 from model.motionplan.MotionOutFxCompleteWorkpiecePlanning import MotionOutFxCompleteWorkpiecePlanning
 from model.motionplan.MotionToTarget import MotionToTarget
+from model.motionplan.MotionXN6AxisUpDownPlanning import MotionXN6AxisUpDownPlanning
 from model.motionplan.MotionXNSidePlanning import MotionXNSidePlanning
 from model.plc.MovingFrameData import SendMovingFrameData, create_axis_list
 from model.utils.LoggerUtil import logger
@@ -13,11 +14,13 @@ from model.utils.LoggerUtil import logger
 class MotionCompleteWorkpiecePlanning:
     """完整工件模式下的统一运动规划入口。"""
 
-    def __init__(self):
+    def __init__(self, *, function_type=1):
+        self.function_type = function_type
         self.device_queue_helper = DeviceQueueHelper()
         self.cleaning_planner = MotionCleaningPlanning()
         self.out_fx_planner = MotionOutFxCompleteWorkpiecePlanning()
         self.xn_side_planner = MotionXNSidePlanning()
+        self.xn_updown_planner = MotionXN6AxisUpDownPlanning()
         self.motion_to_target = MotionToTarget()
 
     def build_moving_frame(self, proc) -> SendMovingFrameData:
@@ -144,12 +147,20 @@ class MotionCompleteWorkpiecePlanning:
                         frame_queue=device_queue,
                     )
                 elif machine_type == "xn_side":
-                    axis_cmds, done, device_stop_chain = self.xn_side_planner.auto_xn_side_machine_move(
-                        machine_cfg=machine_cfg,
-                        runtime_cfg=runtime_cfg,
-                        plc_data=proc.plc_data,
-                        frame_queue=device_queue,
-                    )
+                    if self.function_type == 2:
+                        axis_cmds, done, device_stop_chain = self.xn_updown_planner.auto_xn_6axis_updown_machine_move(
+                            machine_cfg=machine_cfg,
+                            runtime_cfg=runtime_cfg,
+                            plc_data=proc.plc_data,
+                            frame_queue=device_queue,
+                        )
+                    else:
+                        axis_cmds, done, device_stop_chain = self.xn_side_planner.auto_xn_side_machine_move(
+                            machine_cfg=machine_cfg,
+                            runtime_cfg=runtime_cfg,
+                            plc_data=proc.plc_data,
+                            frame_queue=device_queue,
+                        )
                 else:
                     axis_cmds = self.motion_to_target.hold_current_position(machine_cfg, proc.plc_data)
 
