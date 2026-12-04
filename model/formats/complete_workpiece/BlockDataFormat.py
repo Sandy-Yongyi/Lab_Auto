@@ -9,6 +9,9 @@ class DistribeGunData:
     gun_y_upper: Optional[int] = None                               # 枪所在Y轴往复最上位置
     gun_y_downer: Optional[int] = None                              # 枪所在Y轴往复最下位置
     gun_r_angle: Optional[int] = None                               # 枪所在R轴转角角度
+    spray_role: Optional[str] = None
+    inside_id: Optional[int] = None
+    subinside_id: Optional[int] = None
 
 
 @dataclass

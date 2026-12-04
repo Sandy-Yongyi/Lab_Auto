@@ -2,19 +2,51 @@ import queue
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
 
 from control.DataProcessWorker import DataProcessWorker
 from control.DataProcessingProcess import DataProcessingProcess
+from control.PlcCommunicationProcess import PlcCommunicationProcess
 from model.dataprocess.DataSplitting import DataSplitting
 from model.dataprocess.complete_workpiece.DataFindBlocks import DataFindBlocks
 from model.dataprocess.complete_workpiece.DataPartitionWholeCloud import DataPartitionWholeCloud
-from model.formats.complete_workpiece.BlockDataFormat import BlockData
+from model.formats.complete_workpiece.BlockDataFormat import BlockData, OutsideData
 
 
 class DataProcessWorkerDebugTests(unittest.TestCase):
+    def test_complete_workpiece_keeps_saved_z_span_as_outer_bounds_and_fifo(self):
+        processor = DataProcessingProcess(queue.Queue(), queue.Queue())
+        block = BlockData(fifo_frame_pos=681, outside_data=[OutsideData(outside_z_min=-4, outside_z_max=678)])
+        processor._partition_points = Mock(return_value=block)
+        points = np.array([[1700, 1800, 0], [2000, 2300, 691.5]])
+
+        result = processor._build_block_data(points, 0, 1)
+
+        outside = result.outside_data[0]
+        self.assertEqual((outside.outside_z_min, outside.outside_z_max, result.fifo_frame_pos), (0, 692, 692))
+
+    def test_workpiece_fifo_adds_initial_pulse_distance_once_before_quantized_updates(self):
+        proc = PlcCommunicationProcess.__new__(PlcCommunicationProcess)
+        block = BlockData(fifo_frame_pos=692)
+        proc.frame_queue_manager = SimpleNamespace(queues={"right": {2: [{"data": block, "stop_pulse": 1000}]}})
+        proc.plc_data = SimpleNamespace(ChainPulse=1087)
+        proc.pulse_to_mm = 12.4
+        proc.total_mm = 10000
+        proc.workpiece_fifo_step_mm = 5
+        proc.last_workpiece_chain_mm = {}
+        proc.last_workpiece_chain_mm_residual = {}
+
+        proc._sync_complete_workpiece_positions()
+        self.assertEqual(block.fifo_frame_pos, 699)
+        proc._sync_complete_workpiece_positions()
+        self.assertEqual(block.fifo_frame_pos, 699)
+        proc.plc_data.ChainPulse += 62
+        proc._sync_complete_workpiece_positions()
+        self.assertEqual(block.fifo_frame_pos, 704)
+
     def test_processing_process_selects_the_partition_algorithm(self):
         for mode in (1, 2, 3):
             with self.subTest(mode=mode):

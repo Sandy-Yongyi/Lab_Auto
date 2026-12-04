@@ -222,4 +222,7 @@ class MotionCompleteWorkpiecePlanning:
         if machine_type == "out_fx":
             self.out_fx_planner.reset_motion_state(sn)
         elif machine_type == "xn_side":
-            self.xn_side_planner.reset_side_motion_state(sn)
+            if self.function_type == 2:
+                self.xn_updown_planner.reset_motion_state(sn)
+            else:
+                self.xn_side_planner.reset_side_motion_state(sn)

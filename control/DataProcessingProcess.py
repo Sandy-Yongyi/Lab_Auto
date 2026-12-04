@@ -127,6 +127,15 @@ class DataProcessingProcess(multiprocessing.Process):
     def _build_block_data(self, data, lidar_status, data_dir, same_origin=False):
         data_array = np.array(data)
         process_points = data_array[:, :3]
+        z_values = process_points[:, 2]
+        finite_z = z_values[np.isfinite(z_values)]
+        if finite_z.size == 0:
+            return None
+        z_min = finite_z.min()
+        capture_z_span = int(np.ceil(finite_z.max() - z_min))
+        if z_min != 0:
+            process_points = process_points.copy()
+            process_points[:, 2] -= z_min
         if same_origin:
             process_points = transform_points_for_origin(process_points, self.read_data_config)
 
@@ -138,8 +147,14 @@ class DataProcessingProcess(multiprocessing.Process):
             return None
         finally:
             self._heartbeat.touch(force=True)
-        print(f"data_dir: {data_dir}, processed:{processed}")
         if isinstance(processed, BlockData):
+            if processed.outside_data:
+                # Keep the conveyor origin and span tied to the captured cloud.
+                for outside in processed.outside_data:
+                    outside.outside_z_min = 0
+                    outside.outside_z_max = capture_z_span
+                processed.fifo_frame_pos = capture_z_span
+            print(f"data_dir: {data_dir}, processed:{processed}")
             return processed
         return None
 

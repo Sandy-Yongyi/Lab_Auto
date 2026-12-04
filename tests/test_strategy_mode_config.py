@@ -35,34 +35,36 @@ class StrategyModeConfigTests(unittest.TestCase):
                 self.assertEqual(get_spray_function_type(strategy, {"function_type": 2}), expected)
         self.assertEqual(get_spray_function_type("complete_workpiece", {}), 1)
 
-    def test_top_bottom_placeholder_produces_no_gun_distribution(self):
+    def test_top_bottom_without_outside_produces_six_disabled_guns(self):
+        from model.dataprocess.complete_workpiece.GunDistributor import GunDistributor
+        from model.formats.complete_workpiece.BlockDataFormat import BlockData
+        from model.utils.TomlLoader import TomlLoader
+
+        machines = TomlLoader.load("model/tomls/MachineConfig2.toml")
+        result = GunDistributor(machine_cfg=machines, function_type=2).distribute_for_machine(BlockData(), machines["1"])
+        machine, = result.distribe_gun_list
+        self.assertEqual([group.group_type for group in machine.gun_groups], ["up", "down"])
+        guns = [gun for group in machine.gun_groups for gun in group.gundata_list]
+        self.assertEqual([(gun.gun_y_upper, gun.gun_y_downer, gun.gun_y_enable) for gun in guns], [(0, 0, 0)] * 6)
+
+    def test_top_bottom_non_cabinet_returns_six_disabled_zero_guns(self):
         from model.dataprocess.complete_workpiece.GunDistributor import GunDistributor
         from model.formats.complete_workpiece.BlockDataFormat import BlockData, OutsideData
         from model.utils.TomlLoader import TomlLoader
 
         machines = TomlLoader.load("model/tomls/MachineConfig2.toml")
-        block = BlockData(outside_data=[OutsideData(outside_x_max=1000, outside_y_max=1000, outside_z_max=1000)])
-        result = GunDistributor(machine_cfg=machines, function_type=2).distribute_for_machine(block, machines["1"])
-        self.assertEqual(result.distribe_gun_list, [])
-
-    def test_top_bottom_non_cabinet_returns_disabled_default_gun_group(self):
-        from model.dataprocess.complete_workpiece.GunDistributor import GunDistributor
-        from model.formats.complete_workpiece.BlockDataFormat import BlockData, GunGroupData, OutsideData
-        from model.utils.TomlLoader import TomlLoader
-
-        machines = TomlLoader.load("model/tomls/MachineConfig2.toml")
         distributor = GunDistributor(machine_cfg=machines, function_type=2)
-        distributor.xn_6axis_updown_distributor = SimpleNamespace(
-            distribute=lambda *args: [GunGroupData(group_type="up")],
+        machine_cfg = dict(machines["1"], out_up_y_offset=20, out_down_y_offset=10, spray_radius=10)
+        block = BlockData(
+            outside_data=[OutsideData(outside_x_min=0, outside_x_max=10, outside_y_min=1250, outside_y_max=1710)],
         )
-        block = BlockData(outside_data=[OutsideData(outside_x_max=10, outside_y_max=10, outside_z_max=10)])
 
-        result = distributor.distribute_for_machine(block, machines["1"])
+        result = distributor.distribute_for_machine(block, machine_cfg)
 
-        self.assertEqual(len(result.distribe_gun_list), 1)
-        gun_group, = result.distribe_gun_list[0].gun_groups
-        self.assertEqual(gun_group.group_type, "default")
-        self.assertEqual([gun.gun_y_enable for gun in gun_group.gundata_list], [0] * 6)
+        machine, = result.distribe_gun_list
+        guns = sorted((gun for group in machine.gun_groups for gun in group.gundata_list), key=lambda gun: gun.gun_id)
+        self.assertEqual([gun.gun_id for gun in guns], list(range(6)))
+        self.assertEqual([(gun.gun_y_upper, gun.gun_y_downer, gun.gun_y_enable) for gun in guns], [(0, 0, 0)] * 6)
 
     def test_side_non_cabinet_distributes_outside_guns_only(self):
         from model.dataprocess.complete_workpiece.GunDistributor import GunDistributor

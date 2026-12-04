@@ -96,7 +96,7 @@ process_unresponsive_timeout_s = 60       # 主进程判定子进程无响应的
 # -----------------------------------------------------------------------------
 # 6. 数据坐标、绘制与线程
 # -----------------------------------------------------------------------------
-translate_data_origin = 1                # 1=各激光使用同一原点，2=各自使用独立原点
+translate_data_origin = 2                # 1=各激光使用同一原点，2=各自使用独立原点
 draw_type = 2                            # 1=点云，2=线框，3=点云+线框
 threadpool_size = 3                      # 点云处理与保存线程池大小
 
@@ -120,7 +120,7 @@ fifo_reverse_tolerance = 10              # FIFO 后退不超过该值时忽略�
 complete_workpiece_queue_size = 20       # 每个方向、每台设备保存的完整工件队列长度
 workpiece_fifo_step_mm = 5               # fifo_frame_pos 按该距离量化递增并支持跳变累计，单位 mm
 linked_stop_distance_mm = 100            # 两个方向扫描停止位置允许的距离差，单位 mm
-workpiece_origin_side = "right"          # 完整工件坐标原点方向："left" 或 "right"
+workpiece_origin_side = "left"          # 完整工件坐标原点方向："left" 或 "right"
 workpiece_origin_reference_x = 3950      # 右侧为原点时：x_new = 该基准值 - x_old，单位 mm
 
 

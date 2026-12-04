@@ -25,10 +25,15 @@ class BaseGunDistributor:
         zero = [self._zero_gun(i) for i in range(axis_num)]
         return [GunGroupData(group_type="default", group_id=0, gundata_list=zero)]
 
-    def _build_updown_zero_groups(self):
+    def _build_updown_zero_groups(self, axis_num=4, down_count=2):
+        guns = [self._zero_gun(i) for i in range(axis_num)]
+        return self._build_updown_groups(guns, down_count, column_id=0)
+
+    @staticmethod
+    def _build_updown_groups(guns, down_count, column_id):
         return [
-            GunGroupData(group_type="up", group_id=0, gundata_list=[self._zero_gun(2), self._zero_gun(3)]),
-            GunGroupData(group_type="down", group_id=0, gundata_list=[self._zero_gun(0), self._zero_gun(1)]),
+            GunGroupData(group_type="up", group_id=column_id, gundata_list=guns[down_count:]),
+            GunGroupData(group_type="down", group_id=column_id, gundata_list=guns[:down_count]),
         ]
 
     def _calc_y_offset(self, target_y, origin_y, limit_y):

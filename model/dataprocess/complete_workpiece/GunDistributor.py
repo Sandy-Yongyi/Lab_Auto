@@ -86,12 +86,19 @@ class GunDistributor:
         machine_type = str(machine_cfg.get("type", "") or "").strip()
         if machine_type in self.NO_DISTRIBUTE_MACHINE_TYPES:
             return None
+        if machine_type in self.XN_SIDE_MACHINE_TYPES and self.function_type == 2:
+            if is_cabinet:
+                spray_pos_tolerance = int(self.spray_cfg.get("spray_pos_tolerance", 10))
+                gun_groups = self.xn_6axis_updown_distributor.distribute(blockdata, machine_cfg, spray_pos_tolerance)
+            else:
+                gun_groups = self.base_distributor._build_updown_zero_groups(XN6AxisUpDOWNGunDistributor.GUN_COUNT, down_count=1)
+            return SingleMachineData(machine_id=machine_id, gun_groups=gun_groups)
 
         if not is_cabinet:
             if machine_type in self.OUT_FX_MACHINE_TYPES:
                 gun_groups = self.out_fx_distributor.distribute(blockdata, machine_cfg, gun_distance)
                 return SingleMachineData(machine_id=machine_id, gun_groups=gun_groups)
-            if machine_type in self.XN_SIDE_MACHINE_TYPES and self.function_type != 2:
+            if machine_type in self.XN_SIDE_MACHINE_TYPES:
                 flat_blockdata = deepcopy(blockdata)
                 flat_blockdata.inside_data = []
                 gun_groups = self._get_xn_side_distributor().distribute(flat_blockdata, machine_cfg, gun_distance)
@@ -104,10 +111,7 @@ class GunDistributor:
         elif machine_type in self.XN_UPDOWN_MACHINE_TYPES:
             gun_groups = self.updown_distributor.distribute(blockdata, machine_cfg, spray_width_distance)
         elif machine_type in self.XN_SIDE_MACHINE_TYPES:
-            if self.function_type == 2:
-                gun_groups = self.xn_6axis_updown_distributor.distribute(blockdata, machine_cfg, gun_distance)
-            else:
-                gun_groups = self._get_xn_side_distributor().distribute(blockdata, machine_cfg, gun_distance)
+            gun_groups = self._get_xn_side_distributor().distribute(blockdata, machine_cfg, gun_distance)
         elif machine_type in self.OUT_UP_MACHINE_TYPES:
             gun_groups = self.out_up_distributor.distribute(blockdata, machine_cfg)
         elif machine_type in self.OUT_DOWN_MACHINE_TYPES:

@@ -620,10 +620,12 @@ class PlcCommunicationProcess(multiprocessing.Process):
 
                     residual_mm = float(prev_residual_map.get(frame_idx, 0.0) or 0.0)
                     accumulated_mm = residual_mm + float(delta_mm)
-                    step_count = int(math.floor(abs(accumulated_mm) / step_mm))
+                    # Apply the stop-to-receive distance at millimetre resolution once.
+                    update_step_mm = 1.0 if prev_mm is None else step_mm
+                    step_count = int(math.floor((abs(accumulated_mm) + 1e-9) / update_step_mm))
                     applied_mm = 0
                     if step_count > 0:
-                        applied_mm = int(math.copysign(step_count * step_mm, accumulated_mm))
+                        applied_mm = int(math.copysign(step_count * update_step_mm, accumulated_mm))
 
                     block_data.fifo_frame_pos = int((block_data.fifo_frame_pos or 0) + applied_mm)
                     new_mm_map[frame_idx] = current_mm

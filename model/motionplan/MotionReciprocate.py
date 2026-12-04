@@ -38,6 +38,13 @@ class MotionReciprocate:
         self._rect_states = {key: value for key, value in self._rect_states.items() if not key.startswith(prefix)}
         self._y_states = {key: value for key, value in self._y_states.items() if not key.startswith(prefix)}
 
+    def next_linear_target(self, current, lower, upper, target):
+        if target is None:
+            return upper
+        if abs(current - target) <= self.tolerance:
+            return lower if target == upper else upper
+        return target
+
     def build_side_reciprocate(self, machine_cfg, runtime_cfg, plc_data, gun_group,
                                x_min, x_max, r_angle, rect_threshold, state_key, x_recip_status=1,
                                keep_x_status_when_chain_stopped=False, total_cycles_key=None):

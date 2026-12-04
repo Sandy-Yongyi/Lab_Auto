@@ -5,7 +5,7 @@ spray_mode = 0
 strategy_name = 2
 
 # 功能类型：1=侧面喷涂，2=顶底喷涂，仅 strategy_name = 2 时生效
-function_type = 1
+function_type = 2
 
 # 主界面按钮操作密码
 auth_password = "hc123456"
