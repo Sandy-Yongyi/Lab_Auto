@@ -16,31 +16,31 @@
 # 所有方向采用同一原点时的整体滤波范围
 combined_x_min = 1150
 combined_x_max = 2500
-combined_y_min = 1100
+combined_y_min = 1500
 combined_y_max = 3600
 
 # 左侧激光滤波范围
 left_x_min = 1150
 left_x_max = 2500
-left_y_min = 1100
+left_y_min = 1500
 left_y_max = 3600
 
 # 右侧激光滤波范围
 right_x_min = 1150
 right_x_max = 2500
-right_y_min = 1100
+right_y_min = 1500
 right_y_max = 3600
 
 # 左上侧激光滤波范围
 left_upper_x_min = -700
 left_upper_x_max = 700
-left_upper_y_min = 1100
+left_upper_y_min = 1500
 left_upper_y_max = 3600
 
 # 右上侧激光滤波范围
 right_upper_x_min = -700
 right_upper_x_max = 700
-right_upper_y_min = 1100
+right_upper_y_min = 1500
 right_upper_y_max = 3600
 
 # 能量值过滤阈值，按百分比计算
